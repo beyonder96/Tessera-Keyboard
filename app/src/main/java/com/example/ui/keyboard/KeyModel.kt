@@ -27,7 +27,8 @@ data class KeyCell(
     val visualRect: RectF = RectF(),
     val isActionKey: Boolean = false,
     var isPressed: Boolean = false,
-    var pressProgress: Float = 0f
+    var pressProgress: Float = 0f,
+    val isSpecialCommaKey: Boolean = false
 ) {
     val centerX: Float get() = logicalRect.centerX()
     val centerY: Float get() = logicalRect.centerY()

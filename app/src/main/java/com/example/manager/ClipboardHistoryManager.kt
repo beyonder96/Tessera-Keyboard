@@ -8,12 +8,22 @@ import java.util.UUID
 
 data class ClipboardEntry(
     val id: String = UUID.randomUUID().toString(),
-    val text: String,
+    val text: String = "",
+    val imageFileName: String? = null,
+    val mimeType: String? = null,
+    val isScreenshot: Boolean = false,
+    val sourceKey: String? = null,
     val timestamp: Long = System.currentTimeMillis(),
     var isPinned: Boolean = false
-)
+) {
+    val isImage: Boolean
+        get() = !imageFileName.isNullOrEmpty()
+}
 
-class ClipboardHistoryManager(context: Context) {
+class ClipboardHistoryManager(
+    context: Context,
+    private val imageStore: ClipboardImageStore? = null
+) {
 
     private val prefs: SharedPreferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val entries = mutableListOf<ClipboardEntry>()
@@ -22,6 +32,7 @@ class ClipboardHistoryManager(context: Context) {
         private const val PREFS_NAME = "TesseraClipboardHistory"
         private const val KEY_HISTORY = "clipboard_entries"
         private const val MAX_UNPINNED = 30
+        private const val MAX_UNPINNED_IMAGES = 15
         private const val MAX_TEXT_LENGTH = 50_000
     }
 
@@ -34,13 +45,11 @@ class ClipboardHistoryManager(context: Context) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return false
 
-        // Limita o tamanho máximo de texto por item para evitar estouro de memória no SharedPreferences
         val safeText = if (trimmed.length > MAX_TEXT_LENGTH) trimmed.take(MAX_TEXT_LENGTH) else trimmed
 
-        val existingIndex = entries.indexOfFirst { it.text == safeText }
+        val existingIndex = entries.indexOfFirst { !it.isImage && it.text == safeText }
         val wasPinned = if (existingIndex != -1) entries[existingIndex].isPinned else false
 
-        // Se já é o primeiro item recente e não mudou o estado de fixação, evita reescrita em disco
         if (existingIndex == 0 && !wasPinned) {
             return false
         }
@@ -57,16 +66,64 @@ class ClipboardHistoryManager(context: Context) {
         )
         entries.add(0, newEntry)
 
-        // Limita os itens não fixados
         trimUnpinned()
         save()
         return true
     }
 
     @Synchronized
+    fun addImageEntry(
+        fileName: String,
+        mimeType: String,
+        isScreenshot: Boolean,
+        sourceKey: String? = null
+    ): ClipboardEntry? {
+        if (fileName.isBlank()) return null
+
+        if (!sourceKey.isNullOrBlank()) {
+            val existingIdx = entries.indexOfFirst { it.isImage && it.sourceKey == sourceKey }
+            if (existingIdx != -1) {
+                val existing = entries.removeAt(existingIdx)
+                val updated = existing.copy(timestamp = System.currentTimeMillis())
+                entries.add(0, updated)
+                if (existing.imageFileName != fileName) {
+                    imageStore?.deleteFile(fileName)
+                }
+                save()
+                return updated
+            }
+        }
+
+        val newEntry = ClipboardEntry(
+            id = UUID.randomUUID().toString(),
+            text = "",
+            imageFileName = fileName,
+            mimeType = mimeType,
+            isScreenshot = isScreenshot,
+            sourceKey = sourceKey,
+            timestamp = System.currentTimeMillis(),
+            isPinned = false
+        )
+        entries.add(0, newEntry)
+        trimUnpinned()
+        save()
+        return newEntry
+    }
+
+    @Synchronized
+    fun hasSourceKey(sourceKey: String?): Boolean {
+        if (sourceKey.isNullOrBlank()) return false
+        return entries.any { it.isImage && it.sourceKey == sourceKey }
+    }
+
+    @Synchronized
     fun deleteEntry(id: String): Boolean {
+        val toRemove = entries.filter { it.id == id }
         val removed = entries.removeAll { it.id == id }
         if (removed) {
+            toRemove.forEach { entry ->
+                if (entry.isImage) imageStore?.deleteFile(entry.imageFileName)
+            }
             save()
         }
         return removed
@@ -82,10 +139,13 @@ class ClipboardHistoryManager(context: Context) {
 
     @Synchronized
     fun clearUnpinned(): Int {
-        val initialSize = entries.size
-        entries.removeAll { !it.isPinned }
-        val removedCount = initialSize - entries.size
+        val toRemove = entries.filter { !it.isPinned }
+        val removedCount = toRemove.size
         if (removedCount > 0) {
+            entries.removeAll { !it.isPinned }
+            toRemove.forEach { entry ->
+                if (entry.isImage) imageStore?.deleteFile(entry.imageFileName)
+            }
             save()
         }
         return removedCount
@@ -104,11 +164,26 @@ class ClipboardHistoryManager(context: Context) {
     @Synchronized
     fun getRecentEntries(): List<ClipboardEntry> = entries.filter { !it.isPinned }.sortedByDescending { it.timestamp }
 
+    @Synchronized
+    fun getActiveImageFileNames(): Set<String> {
+        return entries.mapNotNull { it.imageFileName }.toSet()
+    }
+
     private fun trimUnpinned() {
+        val unpinnedImages = entries.filter { !it.isPinned && it.isImage }
+        if (unpinnedImages.size > MAX_UNPINNED_IMAGES) {
+            val excessImages = unpinnedImages.drop(MAX_UNPINNED_IMAGES).toSet()
+            entries.removeAll(excessImages)
+            excessImages.forEach { imageStore?.deleteFile(it.imageFileName) }
+        }
+
         val unpinned = entries.filter { !it.isPinned }
         if (unpinned.size > MAX_UNPINNED) {
             val toRemove = unpinned.drop(MAX_UNPINNED).toSet()
             entries.removeAll(toRemove)
+            toRemove.forEach { entry ->
+                if (entry.isImage) imageStore?.deleteFile(entry.imageFileName)
+            }
         }
     }
 
@@ -121,12 +196,15 @@ class ClipboardHistoryManager(context: Context) {
                     put("text", entry.text)
                     put("timestamp", entry.timestamp)
                     put("isPinned", entry.isPinned)
+                    if (entry.imageFileName != null) put("imageFileName", entry.imageFileName)
+                    if (entry.mimeType != null) put("mimeType", entry.mimeType)
+                    if (entry.isScreenshot) put("isScreenshot", true)
+                    if (entry.sourceKey != null) put("sourceKey", entry.sourceKey)
                 }
                 jsonArray.put(obj)
             }
             prefs.edit().putString(KEY_HISTORY, jsonArray.toString()).apply()
-        } catch (e: Exception) {
-            // Log or ignore
+        } catch (_: Exception) {
         }
     }
 
@@ -137,17 +215,24 @@ class ClipboardHistoryManager(context: Context) {
             val jsonArray = JSONArray(raw)
             for (i in 0 until jsonArray.length()) {
                 val obj = jsonArray.getJSONObject(i)
+                val imgFile = obj.optString("imageFileName", "").takeIf { it.isNotEmpty() }
+                if (imgFile != null && imageStore != null && !imageStore.getFile(imgFile).exists()) {
+                    continue
+                }
                 entries.add(
                     ClipboardEntry(
                         id = obj.optString("id", UUID.randomUUID().toString()),
                         text = obj.optString("text", ""),
+                        imageFileName = imgFile,
+                        mimeType = obj.optString("mimeType", "").takeIf { it.isNotEmpty() },
+                        isScreenshot = obj.optBoolean("isScreenshot", false),
+                        sourceKey = obj.optString("sourceKey", "").takeIf { it.isNotEmpty() },
                         timestamp = obj.optLong("timestamp", System.currentTimeMillis()),
                         isPinned = obj.optBoolean("isPinned", false)
                     )
                 )
             }
-        } catch (e: Exception) {
-            // Safe fallback
+        } catch (_: Exception) {
         }
     }
 }

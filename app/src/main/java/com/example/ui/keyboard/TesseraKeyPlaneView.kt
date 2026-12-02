@@ -1,12 +1,13 @@
 package com.example.ui.keyboard
 
-import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -14,12 +15,12 @@ import android.util.AttributeSet
 import android.util.SparseArray
 import android.view.MotionEvent
 import android.view.View
-import android.view.animation.DecelerateInterpolator
+import android.view.inputmethod.EditorInfo
+import androidx.core.content.ContextCompat
+import com.example.R
 import com.example.engine.SpatialHitboxResolver
 import kotlin.math.abs
 import kotlin.math.hypot
-import kotlin.math.max
-import kotlin.math.min
 
 class TesseraKeyPlaneView @JvmOverloads constructor(
     context: Context,
@@ -30,6 +31,9 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
     interface KeyPlaneListener {
         fun onChar(char: String)
         fun onBackspace()
+        fun onBackspaceWordDelete()
+        fun onBackspaceSwipeRestore()
+        fun onBackspaceSwipeCommit()
         fun onSpace()
         fun onEnter()
         fun onShiftClick(isDoubleClick: Boolean)
@@ -40,31 +44,40 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
         fun onGlideStart(x: Float, y: Float)
         fun onGlideMove(x: Float, y: Float, time: Long)
         fun onGlideEnd()
-        fun onKeyTouchDown()
+        fun onKeyTouchDown(isSpecialKey: Boolean)
         fun onAccentSelectedTick()
+        fun onOpenEmoji()
+        fun onSwipeDownHide()
+        fun onKeyPreviewShow(label: String, visualRect: RectF)
+        fun onKeyPreviewHide()
     }
 
     var listener: KeyPlaneListener? = null
 
-    // Layout configuration
     var layoutMode = KeyboardLayoutMode.ALPHA
         set(value) {
-            field = value
-            rebuildLayout()
-            invalidate()
+            if (field != value) {
+                field = value
+                rebuildLayout()
+                invalidate()
+            }
         }
 
     var isShifted = false
         set(value) {
-            field = value
-            updateLabels()
-            invalidate()
+            if (field != value) {
+                field = value
+                updateLabels()
+                invalidate()
+            }
         }
 
     var isCapsLock = false
         set(value) {
-            field = value
-            invalidate()
+            if (field != value) {
+                field = value
+                invalidate()
+            }
         }
 
     var showNumberRow = false
@@ -76,21 +89,43 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
             }
         }
 
+    var useAbnt2Layout = false
+        set(value) {
+            if (field != value) {
+                field = value
+                rebuildLayout()
+                invalidate()
+            }
+        }
+
+    var commaOverrideChar: String? = null
+        set(value) {
+            if (field != value) {
+                field = value
+                rebuildLayout()
+                invalidate()
+            }
+        }
+
     var showKeyHints = true
         set(value) {
-            field = value
-            invalidate()
+            if (field != value) {
+                field = value
+                invalidate()
+            }
         }
 
     var keyShape = "squircle" // "squircle", "pill", "borderless"
         set(value) {
-            field = value
-            invalidate()
+            if (field != value) {
+                field = value
+                invalidate()
+            }
         }
 
     var keyboardScale = 1.0f
         set(value) {
-            val safe = value.coerceIn(0.6f, 1.4f)
+            val safe = if (value.isNaN() || value.isInfinite()) 1.0f else value.coerceIn(0.6f, 1.4f)
             if (field != safe) {
                 field = safe
                 rebuildLayout()
@@ -100,20 +135,33 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
 
     var isGlideEnabled = true
     var isFlickAccentsEnabled = true
+    var isSwipeDownHideEnabled = true
     var isAdaptiveHitboxesEnabled = true
+    var showKeyPopup = true
     var validNextCharsMask = 0
 
-    var enterActionIcon = "↵"
+    var enterActionType: Int = EditorInfo.IME_ACTION_NONE
         set(value) {
-            field = value
-            enterKeyCell?.primaryLabel = value
-            invalidate()
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    var spaceLabel: String = "Tessera"
+        set(value) {
+            if (field != value) {
+                field = value
+                spaceKeyCell?.primaryLabel = value
+                invalidate()
+            }
         }
 
     private var palette: KeyboardPalette = DynamicThemeResolver.resolve(context, "Dark")
 
     fun setPalette(newPalette: KeyboardPalette) {
         this.palette = newPalette
+        updatePaintColors()
         invalidate()
     }
 
@@ -121,7 +169,7 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
         val map = mutableMapOf<Char, android.graphics.Rect>()
         for (k in allKeys) {
             val charStr = (k.action as? KeyAction.CharKey)?.char ?: continue
-            if (charStr.isNotEmpty()) {
+            if (charStr.isNotEmpty() && charStr.length == 1 && charStr[0].isLetter()) {
                 val c = charStr[0].lowercaseChar()
                 map[c] = android.graphics.Rect(
                     k.visualRect.left.toInt(),
@@ -133,14 +181,27 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
         }
         return map
     }
+
     private val allKeys = mutableListOf<KeyCell>()
     private val rowKeys = mutableListOf<MutableList<KeyCell>>()
     private var enterKeyCell: KeyCell? = null
     private var spaceKeyCell: KeyCell? = null
 
+    // Vector drawables for organic action keys (pre-loaded, zero allocations in onDraw)
+    private val shiftDrawable: Drawable? = ContextCompat.getDrawable(context, R.drawable.ic_shift)?.mutate()
+    private val backspaceDrawable: Drawable? = ContextCompat.getDrawable(context, R.drawable.ic_backspace_line)?.mutate()
+        ?: ContextCompat.getDrawable(context, R.drawable.ic_backspace)?.mutate()
+    private val enterDrawable: Drawable? = ContextCompat.getDrawable(context, R.drawable.ic_enter_line)?.mutate()
+    private val searchDrawable: Drawable? = ContextCompat.getDrawable(context, R.drawable.ic_search_line)?.mutate()
+    private val sendDrawable: Drawable? = ContextCompat.getDrawable(context, R.drawable.ic_send_line)?.mutate()
+    private val nextDrawable: Drawable? = ContextCompat.getDrawable(context, R.drawable.ic_next_line)?.mutate()
+    private val doneDrawable: Drawable? = ContextCompat.getDrawable(context, R.drawable.ic_done_line)?.mutate()
+
     // Drawing paints (pre-allocated)
     private val keyBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val keyPressedBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val actionKeyBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val enterAccentBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val specularPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 1f
@@ -158,7 +219,14 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
         textAlign = Paint.Align.RIGHT
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     }
+    private val spaceLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    }
     private val calloutBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val calloutBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+    }
     private val calloutHighlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val calloutTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
@@ -172,14 +240,13 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
     private val density = resources.displayMetrics.density
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    // Accent Callout State
+    // Accent / Domain Callout State
     private var activeCalloutKey: KeyCell? = null
     private val calloutAccents = mutableListOf<String>()
     private var activeAccentIndex = -1
     private val calloutRect = RectF()
     private val calloutItemRects = mutableListOf<RectF>()
 
-    // Pointer Session for Multi-Touch
     private class PointerSession(
         val pointerId: Int,
         var downX: Float,
@@ -190,9 +257,14 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
         var currentKey: KeyCell?,
         var isGlide: Boolean = false,
         var isSpaceSlide: Boolean = false,
+        var isSpaceTrackpadEngaged: Boolean = false,
         var lastSpaceX: Float = 0f,
+        var isBackspaceSwipe: Boolean = false,
+        var lastBackspaceX: Float = 0f,
         var isLongPressActive: Boolean = false,
-        var longPressRunnable: Runnable? = null
+        var isDismissed: Boolean = false,
+        var longPressRunnable: Runnable? = null,
+        var repeatRunnable: Runnable? = null
     )
 
     private val activeSessions = SparseArray<PointerSession>()
@@ -202,7 +274,7 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
         setWillNotDraw(false)
         isClickable = true
         isFocusable = true
-        setTheme("Dark")
+        updatePaintColors()
     }
 
     fun setTheme(themeName: String) {
@@ -213,23 +285,38 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
 
     private fun updatePaintColors() {
         keyBgPaint.color = palette.keyBgColor
+        keyPressedBgPaint.color = blendColor(palette.keyBgColor, palette.calloutAccentColor, 0.22f)
         actionKeyBgPaint.color = palette.actionKeyBgColor
+        enterAccentBgPaint.color = blendColor(palette.actionKeyBgColor, palette.calloutAccentColor, 0.28f)
         specularPaint.color = palette.specularBorderColor
         shadowPaint.color = palette.shadowColor
         textPaint.color = palette.textColor
         actionTextPaint.color = palette.textColor
         hintPaint.color = palette.inactiveTextColor
+        spaceLabelPaint.color = palette.inactiveTextColor
         calloutBgPaint.color = palette.calloutBgColor
+        calloutBorderPaint.color = palette.specularBorderColor
+        calloutBorderPaint.strokeWidth = 1f * density
         calloutHighlightPaint.color = palette.calloutAccentColor
         calloutTextPaint.color = palette.calloutTextColor
         capsIndicatorPaint.color = palette.calloutAccentColor
     }
 
+    private fun blendColor(base: Int, overlay: Int, ratio: Float): Int {
+        val inv = 1f - ratio
+        val a = (Color.alpha(base) * inv + Color.alpha(overlay) * ratio).toInt().coerceIn(0, 255)
+        val r = (Color.red(base) * inv + Color.red(overlay) * ratio).toInt().coerceIn(0, 255)
+        val g = (Color.green(base) * inv + Color.green(overlay) * ratio).toInt().coerceIn(0, 255)
+        val b = (Color.blue(base) * inv + Color.blue(overlay) * ratio).toInt().coerceIn(0, 255)
+        return Color.argb(a, r, g, b)
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec)
         val rowCount = if (showNumberRow) 5 else 4
-        val rowHeight = (49f * density * keyboardScale).toInt()
-        val totalHeight = rowHeight * rowCount + (8 * density).toInt()
+        val baseRowDp = if (showNumberRow) 46f else 51f
+        val rowHeight = (baseRowDp * density * keyboardScale).toInt()
+        val totalHeight = rowHeight * rowCount + (6 * density).toInt()
         setMeasuredDimension(width, resolveSize(totalHeight, heightMeasureSpec))
     }
 
@@ -249,8 +336,8 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
         val availableHeight = height.toFloat()
         val rowHeight = availableHeight / rowCount
         val totalWidth = width.toFloat()
-        val keyMarginX = 2.5f * density
-        val keyMarginY = 3.0f * density
+        val keyMarginX = 2.6f * density
+        val keyMarginY = 3.2f * density
 
         var currentRowIdx = 0
 
@@ -313,7 +400,7 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
                 action = KeyAction.CharKey(char),
                 primaryLabel = if (isShifted && layoutMode == KeyboardLayoutMode.ALPHA) char.uppercase() else char,
                 secondaryHint = if (layoutMode == KeyboardLayoutMode.ALPHA && !showNumberRow) row1Hints?.getOrNull(i) else null,
-                accents = getAccentsForChar(char),
+                accents = getAccentsForChar(char, row1Hints?.getOrNull(i)),
                 logicalRect = logical,
                 visualRect = visual,
                 isActionKey = false
@@ -324,13 +411,20 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
         rowKeys.add(r1)
         currentRowIdx++
 
-        // 3. Row 2
+        // 3. Row 2 (Clean QWERTY 9 keys by default, or ABNT2 10 keys with Ç)
         val r2 = mutableListOf<KeyCell>()
         val (row2Chars, row2Hints) = when (layoutMode) {
-            KeyboardLayoutMode.ALPHA -> Pair(
-                listOf("a", "s", "d", "f", "g", "h", "j", "k", "l", "ç"),
-                listOf("@", "#", "$", "%", "&", "-", "+", "(", ")", "=")
-            )
+            KeyboardLayoutMode.ALPHA -> if (useAbnt2Layout) {
+                Pair(
+                    listOf("a", "s", "d", "f", "g", "h", "j", "k", "l", "ç"),
+                    listOf("@", "#", "$", "%", "&", "-", "+", "(", ")", "=")
+                )
+            } else {
+                Pair(
+                    listOf("a", "s", "d", "f", "g", "h", "j", "k", "l"),
+                    listOf("@", "#", "$", "%", "&", "*", "-", "+", "=")
+                )
+            }
             KeyboardLayoutMode.SYMBOLS -> Pair(
                 listOf("@", "#", "$", "%", "&", "-", "+", "(", ")"),
                 null
@@ -344,23 +438,23 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
         rTop = currentRowIdx * rowHeight
         rBottom = rTop + rowHeight
         val r2Count = row2Chars.size
-        val r2KeyWidth = if (r2Count == 10) totalWidth / 10f else totalWidth / 10f
+        val r2KeyWidth = totalWidth / 10f
         val r2StartOffset = if (r2Count == 9) (totalWidth - (r2KeyWidth * 9f)) / 2f else 0f
 
         for (i in row2Chars.indices) {
             val left = r2StartOffset + i * r2KeyWidth
             val right = left + r2KeyWidth
-            // Expand first and last logical bounds to screen edges to eliminate lateral dead zones!
             val logicalLeft = if (i == 0) 0f else left
             val logicalRight = if (i == row2Chars.size - 1) totalWidth else right
             val logical = RectF(logicalLeft, rTop, logicalRight, rBottom)
             val visual = RectF(left + keyMarginX, rTop + keyMarginY, right - keyMarginX, rBottom - keyMarginY)
             val char = row2Chars[i]
+            val hint = if (layoutMode == KeyboardLayoutMode.ALPHA) row2Hints?.getOrNull(i) else null
             val cell = KeyCell(
                 action = KeyAction.CharKey(char),
                 primaryLabel = if (isShifted && layoutMode == KeyboardLayoutMode.ALPHA) char.uppercase() else char,
-                secondaryHint = if (layoutMode == KeyboardLayoutMode.ALPHA) row2Hints?.getOrNull(i) else null,
-                accents = getAccentsForChar(char),
+                secondaryHint = hint,
+                accents = getAccentsForChar(char, hint),
                 logicalRect = logical,
                 visualRect = visual,
                 isActionKey = false
@@ -376,7 +470,7 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
         val (row3Chars, row3Hints) = when (layoutMode) {
             KeyboardLayoutMode.ALPHA -> Pair(
                 listOf("z", "x", "c", "v", "b", "n", "m"),
-                listOf("!", "\"", "'", ":", ";", "/", "?")
+                listOf("(", ")", "/", "\\", "'", "\"", "?")
             )
             KeyboardLayoutMode.SYMBOLS -> Pair(
                 listOf("/", "*", "\"", "'", ":", ";", "!"),
@@ -395,7 +489,6 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
         val midCols = row3Chars.size
         val midWidth = (totalWidth - sideWidth * 2f) / midCols
 
-        // Shift / Mode toggle key on left
         val shiftLogical = RectF(0f, rTop, sideWidth, rBottom)
         val shiftVisual = RectF(keyMarginX, rTop + keyMarginY, sideWidth - keyMarginX, rBottom - keyMarginY)
         val shiftAction = when (layoutMode) {
@@ -404,9 +497,9 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
             KeyboardLayoutMode.EXTENDED_SYMBOLS -> KeyAction.ModeSymbol
         }
         val shiftLabel = when (layoutMode) {
-            KeyboardLayoutMode.ALPHA -> "⇧"
-            KeyboardLayoutMode.SYMBOLS -> "=/<"
-            KeyboardLayoutMode.EXTENDED_SYMBOLS -> "123"
+            KeyboardLayoutMode.ALPHA -> ""
+            KeyboardLayoutMode.SYMBOLS -> "=\\<"
+            KeyboardLayoutMode.EXTENDED_SYMBOLS -> "?123"
         }
         val shiftCell = KeyCell(
             action = shiftAction,
@@ -418,18 +511,18 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
         r3.add(shiftCell)
         allKeys.add(shiftCell)
 
-        // Middle characters
         for (i in row3Chars.indices) {
             val left = sideWidth + i * midWidth
             val right = left + midWidth
             val logical = RectF(left, rTop, right, rBottom)
             val visual = RectF(left + keyMarginX, rTop + keyMarginY, right - keyMarginX, rBottom - keyMarginY)
             val char = row3Chars[i]
+            val hint = if (layoutMode == KeyboardLayoutMode.ALPHA) row3Hints?.getOrNull(i) else null
             val cell = KeyCell(
                 action = KeyAction.CharKey(char),
                 primaryLabel = if (isShifted && layoutMode == KeyboardLayoutMode.ALPHA) char.uppercase() else char,
-                secondaryHint = if (layoutMode == KeyboardLayoutMode.ALPHA) row3Hints?.getOrNull(i) else null,
-                accents = getAccentsForChar(char),
+                secondaryHint = hint,
+                accents = getAccentsForChar(char, hint),
                 logicalRect = logical,
                 visualRect = visual,
                 isActionKey = false
@@ -438,12 +531,11 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
             allKeys.add(cell)
         }
 
-        // Backspace key on right
         val bkLogical = RectF(totalWidth - sideWidth, rTop, totalWidth, rBottom)
         val bkVisual = RectF(totalWidth - sideWidth + keyMarginX, rTop + keyMarginY, totalWidth - keyMarginX, rBottom - keyMarginY)
         val bkCell = KeyCell(
             action = KeyAction.Backspace,
-            primaryLabel = "⌫",
+            primaryLabel = "",
             logicalRect = bkLogical,
             visualRect = bkVisual,
             isActionKey = true
@@ -464,7 +556,6 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
         val periodWidth = totalWidth * 0.10f
         val spaceWidth = totalWidth - (modeWidth + commaWidth + enterWidth + periodWidth)
 
-        // Mode (123 / ABC)
         var xAcc = 0f
         val modeLogical = RectF(xAcc, rTop, xAcc + modeWidth, rBottom)
         val modeVisual = RectF(xAcc + keyMarginX, rTop + keyMarginY, xAcc + modeWidth - keyMarginX, rBottom - keyMarginY)
@@ -479,28 +570,28 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
         allKeys.add(modeCell)
         xAcc += modeWidth
 
-        // Comma
         val commaLogical = RectF(xAcc, rTop, xAcc + commaWidth, rBottom)
         val commaVisual = RectF(xAcc + keyMarginX, rTop + keyMarginY, xAcc + commaWidth - keyMarginX, rBottom - keyMarginY)
-        val commaChar = if (layoutMode == KeyboardLayoutMode.ALPHA) "," else "?"
+        val commaChar = if (layoutMode == KeyboardLayoutMode.ALPHA) (commaOverrideChar ?: ",") else "?"
         val commaCell = KeyCell(
             action = KeyAction.CharKey(commaChar),
             primaryLabel = commaChar,
-            accents = if (commaChar == ",") listOf(";", ":") else emptyList(),
+            secondaryHint = if (layoutMode == KeyboardLayoutMode.ALPHA) "☺" else null,
+            accents = emptyList(),
             logicalRect = commaLogical,
             visualRect = commaVisual,
-            isActionKey = false
+            isActionKey = false,
+            isSpecialCommaKey = (layoutMode == KeyboardLayoutMode.ALPHA)
         )
         r4.add(commaCell)
         allKeys.add(commaCell)
         xAcc += commaWidth
 
-        // Space
         val spaceLogical = RectF(xAcc, rTop, xAcc + spaceWidth, rBottom)
         val spaceVisual = RectF(xAcc + keyMarginX, rTop + keyMarginY, xAcc + spaceWidth - keyMarginX, rBottom - keyMarginY)
         val spaceCell = KeyCell(
             action = KeyAction.Space,
-            primaryLabel = "Tessera",
+            primaryLabel = spaceLabel,
             logicalRect = spaceLogical,
             visualRect = spaceVisual,
             isActionKey = false
@@ -510,7 +601,6 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
         spaceKeyCell = spaceCell
         xAcc += spaceWidth
 
-        // Period
         val periodLogical = RectF(xAcc, rTop, xAcc + periodWidth, rBottom)
         val periodVisual = RectF(xAcc + keyMarginX, rTop + keyMarginY, xAcc + periodWidth - keyMarginX, rBottom - keyMarginY)
         val periodChar = "."
@@ -526,12 +616,11 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
         allKeys.add(periodCell)
         xAcc += periodWidth
 
-        // Enter
         val enterLogical = RectF(xAcc, rTop, totalWidth, rBottom)
         val enterVisual = RectF(xAcc + keyMarginX, rTop + keyMarginY, totalWidth - keyMarginX, rBottom - keyMarginY)
         val enterCell = KeyCell(
             action = KeyAction.Enter,
-            primaryLabel = enterActionIcon,
+            primaryLabel = "",
             logicalRect = enterLogical,
             visualRect = enterVisual,
             isActionKey = true
@@ -551,23 +640,29 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
         }
     }
 
-    private fun getAccentsForChar(char: String): List<String> {
+    private fun getAccentsForChar(char: String, hint: String?): List<String> {
         val lower = char.lowercase()
-        val list = when (lower) {
-            "a" -> listOf("a", "á", "à", "ã", "â", "ä")
-            "e" -> listOf("e", "é", "è", "ê", "ë")
-            "i" -> listOf("i", "í", "ì", "î", "ï")
-            "o" -> listOf("o", "ó", "ò", "õ", "ô", "ö")
-            "u" -> listOf("u", "ú", "ù", "û", "ü")
-            "c" -> listOf("c", "ç")
-            "n" -> listOf("n", "ñ")
+        val base = when (lower) {
+            "a" -> listOf("á", "à", "ã", "â", "ä")
+            "e" -> listOf("é", "è", "ê", "ë")
+            "i" -> listOf("í", "ì", "î", "ï")
+            "o" -> listOf("ó", "ò", "õ", "ô", "ö")
+            "u" -> listOf("ú", "ù", "û", "ü")
+            "c" -> listOf("ç")
+            "n" -> listOf("ñ")
             "." -> listOf(".com", ".br", ".org", ".net", ".io", "/")
             else -> emptyList()
         }
-        return if (isShifted && lower != ".") list.map { it.uppercase() } else list
+        val mapped = if (isShifted && lower != ".") base.map { it.uppercase() } else base
+        return if (hint != null && !showNumberRow && !mapped.contains(hint)) {
+            mapped + hint
+        } else if (hint != null && showNumberRow && !(hint.length == 1 && hint[0].isDigit()) && !mapped.contains(hint)) {
+            mapped + hint
+        } else {
+            mapped
+        }
     }
 
-    // Touch Handling with Multi-Touch Pointer Tracker
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val actionMasked = event.actionMasked
         val pointerIndex = event.actionIndex
@@ -604,17 +699,18 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
     }
 
     private fun handlePointerDown(pointerId: Int, x: Float, y: Float) {
-        // Chronological Thumb Rollover:
-        // If another pointer was holding down a regular character/space key, commit it immediately!
+        // Chronological Thumb Rollover: commit any regular char/space held by a previous finger
         if (activeSessions.size() > 0) {
             for (i in 0 until activeSessions.size()) {
                 val prev = activeSessions.valueAt(i)
-                if (prev != null && !prev.isLongPressActive && !prev.isGlide && prev.currentKey != null) {
+                if (prev != null && !prev.isLongPressActive && !prev.isGlide && !prev.isBackspaceSwipe && !prev.isDismissed && prev.currentKey != null) {
                     val k = prev.currentKey!!
                     if (k.action is KeyAction.CharKey || k.action is KeyAction.Space) {
                         prev.longPressRunnable?.let { mainHandler.removeCallbacks(it) }
                         prev.longPressRunnable = null
                         k.isPressed = false
+                        k.pressProgress = 0f
+                        listener?.onKeyPreviewHide()
                         commitKeyAction(k)
                         prev.currentKey = null
                     }
@@ -627,9 +723,14 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
         ) ?: return
 
         key.isPressed = true
-        animateKeyFeedback(key)
-        listener?.onKeyTouchDown()
+        key.pressProgress = 1f
+        listener?.onKeyTouchDown(key.isActionKey)
 
+        if (showKeyPopup && !key.isActionKey && key.action is KeyAction.CharKey) {
+            listener?.onKeyPreviewShow(key.primaryLabel, key.visualRect)
+        }
+
+        val isBackspace = (key.action is KeyAction.Backspace)
         val session = PointerSession(
             pointerId = pointerId,
             downX = x,
@@ -639,20 +740,46 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
             downTime = SystemClock.uptimeMillis(),
             currentKey = key,
             isSpaceSlide = (key.action is KeyAction.Space),
-            lastSpaceX = x
+            lastSpaceX = x,
+            lastBackspaceX = x
         )
         activeSessions.put(pointerId, session)
 
-        // Setup Long Press runnable for Accent Callout
-        if (key.accents.isNotEmpty()) {
-            val longPressRunnable = Runnable {
-                if (session.currentKey == key && !session.isGlide && !session.isSpaceSlide) {
+        if (isBackspace) {
+            listener?.onBackspace()
+            val repeat = object : Runnable {
+                override fun run() {
+                    if (session.currentKey == key && !session.isBackspaceSwipe && !session.isDismissed) {
+                        listener?.onBackspace()
+                        mainHandler.postDelayed(this, 52L)
+                    }
+                }
+            }
+            session.repeatRunnable = repeat
+            mainHandler.postDelayed(repeat, 350L)
+        } else if (key.isSpecialCommaKey) {
+            val longPress = Runnable {
+                if (session.currentKey == key && !session.isGlide && !session.isDismissed) {
                     session.isLongPressActive = true
+                    key.isPressed = false
+                    key.pressProgress = 0f
+                    listener?.onKeyPreviewHide()
+                    listener?.onOpenEmoji()
+                    invalidate()
+                }
+            }
+            session.longPressRunnable = longPress
+            mainHandler.postDelayed(longPress, 340L)
+        } else if (key.accents.isNotEmpty()) {
+            val longPress = Runnable {
+                if (session.currentKey == key && !session.isGlide && !session.isSpaceSlide && !session.isDismissed) {
+                    session.isLongPressActive = true
+                    listener?.onKeyPreviewHide()
                     openAccentCallout(key)
                 }
             }
-            session.longPressRunnable = longPressRunnable
-            mainHandler.postDelayed(longPressRunnable, 280L)
+            session.longPressRunnable = longPress
+            mainHandler.postDelayed(longPress, 300L)
         }
 
         invalidate()
@@ -660,6 +787,8 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
 
     private fun handlePointerMove(pointerId: Int, x: Float, y: Float, eventTime: Long) {
         val session = activeSessions.get(pointerId) ?: return
+        if (session.isDismissed) return
+
         session.currentX = x
         session.currentY = y
 
@@ -667,18 +796,48 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
         val deltaY = y - session.downY
         val dist = hypot(deltaX, deltaY)
 
-        // 1. Accent Callout selection tracking
+        // 1. Accent / Domain Callout selection tracking
         if (session.isLongPressActive && activeCalloutKey != null) {
             updateAccentCalloutSelection(x)
             return
         }
 
-        // 2. Spacebar cursor slide / selection
+        // 2. Backspace swipe left to delete words, swipe right back to restore
+        if (session.currentKey?.action is KeyAction.Backspace) {
+            if (!session.isBackspaceSwipe && deltaX < -16f * density) {
+                session.isBackspaceSwipe = true
+                session.repeatRunnable?.let { mainHandler.removeCallbacks(it) }
+                session.repeatRunnable = null
+            }
+            if (session.isBackspaceSwipe) {
+                if (x > session.downX - 10f * density) {
+                    listener?.onBackspaceSwipeRestore()
+                    session.isBackspaceSwipe = false
+                    session.lastBackspaceX = x
+                    return
+                }
+                val step = 22f * density
+                if (x - session.lastBackspaceX < -step) {
+                    listener?.onBackspaceWordDelete()
+                    session.lastBackspaceX = x
+                } else if (x - session.lastBackspaceX > step && x < session.downX) {
+                    session.lastBackspaceX = x
+                }
+            }
+            return
+        }
+
+        // 3. Spacebar cursor slide
         if (session.isSpaceSlide) {
             session.longPressRunnable?.let { mainHandler.removeCallbacks(it) }
             val spaceDelta = x - session.lastSpaceX
             val stepDist = 12f * density
-            if (abs(spaceDelta) >= stepDist) {
+            if (!session.isSpaceTrackpadEngaged && abs(deltaX) > 14f * density) {
+                session.isSpaceTrackpadEngaged = true
+                spaceKeyCell?.primaryLabel = "‹  Cursor  ›"
+                invalidate()
+            }
+            if (session.isSpaceTrackpadEngaged && abs(spaceDelta) >= stepDist) {
                 val steps = (spaceDelta / stepDist).toInt()
                 session.lastSpaceX += steps * stepDist
                 listener?.onSpaceTrackpad(steps, isShifted)
@@ -686,13 +845,34 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
             return
         }
 
-        // 3. Glide Typing detection
+        // 4. Swipe Down quick hide
+        if (isSwipeDownHideEnabled && !session.isGlide && !session.isLongPressActive &&
+            deltaY > 46f * density && abs(deltaX) < 24f * density
+        ) {
+            session.isDismissed = true
+            session.longPressRunnable?.let { mainHandler.removeCallbacks(it) }
+            session.currentKey?.isPressed = false
+            session.currentKey?.pressProgress = 0f
+            listener?.onKeyPreviewHide()
+            invalidate()
+            listener?.onSwipeDownHide()
+            return
+        }
+
+        // 5. Glide Typing detection
         if (isGlideEnabled && layoutMode == KeyboardLayoutMode.ALPHA && !session.isLongPressActive) {
-            if (!session.isGlide && dist > 18f * density && session.currentKey?.isActionKey == false) {
+            if (!session.isGlide && dist > 18f * density &&
+                session.currentKey?.isActionKey == false &&
+                session.currentKey?.isSpecialCommaKey == false &&
+                (session.currentKey?.action as? KeyAction.CharKey)?.char != "."
+            ) {
                 session.isGlide = true
                 session.longPressRunnable?.let { mainHandler.removeCallbacks(it) }
                 session.currentKey?.isPressed = false
+                session.currentKey?.pressProgress = 0f
+                listener?.onKeyPreviewHide()
                 listener?.onGlideStart(session.downX, session.downY)
+                invalidate()
             }
             if (session.isGlide) {
                 listener?.onGlideMove(x, y, eventTime)
@@ -705,44 +885,67 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
         val session = activeSessions.get(pointerId) ?: return
         activeSessions.remove(pointerId)
         session.longPressRunnable?.let { mainHandler.removeCallbacks(it) }
+        session.repeatRunnable?.let { mainHandler.removeCallbacks(it) }
+        listener?.onKeyPreviewHide()
 
         val key = session.currentKey
+        if (key != null) {
+            key.isPressed = false
+            key.pressProgress = 0f
+        }
 
-        // 1. Finalize Accent Callout
-        if (session.isLongPressActive && activeCalloutKey != null) {
-            closeAccentCallout()
-            if (activeAccentIndex >= 0 && activeAccentIndex < calloutAccents.size) {
-                val selectedAccent = calloutAccents[activeAccentIndex]
-                listener?.onChar(selectedAccent)
-            }
-            key?.isPressed = false
+        if (session.isDismissed) {
             invalidate()
             return
         }
 
-        // 2. Finalize Glide
+        // 1. Finalize Backspace (commit swipe-delete or ignore normal up since down already deleted 1 char)
+        if (key?.action is KeyAction.Backspace) {
+            if (session.isBackspaceSwipe) {
+                listener?.onBackspaceSwipeCommit()
+            }
+            invalidate()
+            return
+        }
+
+        // 2. Finalize Accent / Domain Callout
+        if (session.isLongPressActive) {
+            if (activeCalloutKey != null) {
+                val chosen = if (activeAccentIndex in calloutAccents.indices) calloutAccents[activeAccentIndex] else null
+                closeAccentCallout()
+                if (chosen != null) {
+                    listener?.onChar(chosen)
+                }
+            }
+            invalidate()
+            return
+        }
+
+        // 3. Finalize Glide
         if (session.isGlide) {
             listener?.onGlideEnd()
-            key?.isPressed = false
             invalidate()
             return
         }
 
-        // 3. Finalize Space trackpad
-        if (session.isSpaceSlide && hypot(x - session.downX, y - session.downY) > 14f * density) {
-            key?.isPressed = false
-            invalidate()
-            return
+        // 4. Finalize Space trackpad
+        if (session.isSpaceSlide) {
+            spaceKeyCell?.primaryLabel = spaceLabel
+            if (session.isSpaceTrackpadEngaged || hypot(x - session.downX, y - session.downY) > 14f * density) {
+                invalidate()
+                return
+            }
         }
 
-        // 4. Fast Flick Up
+        // 5. Fast Flick Up (accents like c->ç, a->á, or secondary hint symbol)
         val pressDuration = SystemClock.uptimeMillis() - session.downTime
         val upwardDelta = session.downY - y
         val horizontalDelta = abs(x - session.downX)
-        if (isFlickAccentsEnabled && pressDuration < 340L && upwardDelta > 18f * density && horizontalDelta < 18f * density) {
-            key?.isPressed = false
-            if (key != null) {
-                val flickChar = key.secondaryHint ?: key.accents.getOrNull(1)
+        if (isFlickAccentsEnabled && layoutMode == KeyboardLayoutMode.ALPHA &&
+            pressDuration < 340L && upwardDelta > 18f * density && horizontalDelta < 18f * density
+        ) {
+            if (key != null && key.action is KeyAction.CharKey) {
+                val flickChar = getQuickFlickChar(key.action.char) ?: if (showKeyHints) key.secondaryHint else null
                 if (flickChar != null) {
                     listener?.onFlickUp(flickChar)
                     invalidate()
@@ -751,22 +954,38 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
             }
         }
 
-        // 5. Normal Tap Commit
+        // 6. Normal Tap Commit
         if (key != null) {
-            key.isPressed = false
             commitKeyAction(key)
         }
 
         invalidate()
     }
 
+    private fun getQuickFlickChar(baseChar: String): String? {
+        val mapped = when (baseChar.lowercase()) {
+            "c" -> "ç"
+            "a" -> "á"
+            "e" -> "é"
+            "i" -> "í"
+            "o" -> "ó"
+            "u" -> "ú"
+            else -> null
+        } ?: return null
+        return if (isShifted) mapped.uppercase() else mapped
+    }
+
     private fun handlePointerCancel() {
         for (i in 0 until activeSessions.size()) {
             val s = activeSessions.valueAt(i)
             s?.longPressRunnable?.let { mainHandler.removeCallbacks(it) }
+            s?.repeatRunnable?.let { mainHandler.removeCallbacks(it) }
             s?.currentKey?.isPressed = false
+            s?.currentKey?.pressProgress = 0f
         }
         activeSessions.clear()
+        spaceKeyCell?.primaryLabel = spaceLabel
+        listener?.onKeyPreviewHide()
         closeAccentCallout()
         invalidate()
     }
@@ -804,13 +1023,14 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
         }
         activeAccentIndex = 0
 
-        // Calculate callout bounding box directly above key
-        val itemWidth = 44f * density
+        val isMultiChar = calloutAccents.any { it.length > 2 }
+        val itemWidth = if (isMultiChar) 56f * density else 44f * density
         val itemHeight = 48f * density
-        val totalCalloutWidth = itemWidth * calloutAccents.size
+        val padH = 6f * density
+        val totalCalloutWidth = itemWidth * calloutAccents.size + padH * 2f
         val halfW = totalCalloutWidth / 2f
         var left = key.centerX - halfW
-        left = left.coerceIn(4f * density, width - totalCalloutWidth - 4f * density)
+        left = left.coerceIn(4f * density, (width - totalCalloutWidth - 4f * density).coerceAtLeast(4f * density))
         val right = left + totalCalloutWidth
         val bottom = key.visualRect.top - 8f * density
         val top = bottom - itemHeight
@@ -818,8 +1038,8 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
         calloutRect.set(left, top, right, bottom)
         calloutItemRects.clear()
         for (i in calloutAccents.indices) {
-            val iLeft = left + i * itemWidth
-            calloutItemRects.add(RectF(iLeft, top, iLeft + itemWidth, bottom))
+            val iLeft = left + padH + i * itemWidth
+            calloutItemRects.add(RectF(iLeft, top + 3f * density, iLeft + itemWidth, bottom - 3f * density))
         }
 
         listener?.onAccentSelectedTick()
@@ -835,7 +1055,7 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
                 break
             }
         }
-        if (newIdx == -1) {
+        if (newIdx == -1 && calloutAccents.isNotEmpty()) {
             newIdx = if (touchX < calloutRect.left) 0 else calloutAccents.size - 1
         }
         if (newIdx != activeAccentIndex && newIdx in calloutAccents.indices) {
@@ -848,110 +1068,155 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
     private fun closeAccentCallout() {
         activeCalloutKey = null
         calloutAccents.clear()
+        calloutItemRects.clear()
         activeAccentIndex = -1
         invalidate()
-    }
-
-    private fun animateKeyFeedback(key: KeyCell) {
-        val anim = ValueAnimator.ofFloat(0.4f, 1.0f).apply {
-            duration = 140L
-            interpolator = DecelerateInterpolator()
-            addUpdateListener {
-                key.pressProgress = it.animatedValue as Float
-                invalidate()
-            }
-        }
-        anim.start()
     }
 
     // 120Hz Zero-Allocation Canvas Drawing
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        canvas.drawColor(palette.bgColor)
 
         val cornerRadius = when (keyShape) {
             "pill" -> 100f * density
-            "borderless" -> 8f * density
-            else -> 8f * density // "squircle"
+            "borderless" -> 10f * density
+            else -> 10f * density
         }
         val isBorderless = (keyShape == "borderless")
 
-        // Draw Keys
         for (key in allKeys) {
             val vRect = key.visualRect
+            val pressed = key.isPressed
+            val insetPx = if (pressed) 1.0f * density else 0f
+            val drawLeft = vRect.left + insetPx
+            val drawTop = vRect.top + (if (pressed) 1.2f * density else 0f)
+            val drawRight = vRect.right - insetPx
+            val drawBottom = vRect.bottom - (if (pressed) 0.4f * density else 0f)
 
-            // 1. Soft Shadow (only for squircle/pill)
-            if (!isBorderless && palette.shadowColor != 0) {
-                tempRect.set(vRect.left, vRect.top + 1.5f * density, vRect.right, vRect.bottom + 1.5f * density)
+            // 1. Soft Contact Shadow (recedes when key sinks)
+            if (!isBorderless && !pressed && palette.shadowColor != 0) {
+                tempRect.set(drawLeft, drawTop + 1.5f * density, drawRight, drawBottom + 1.5f * density)
                 canvas.drawRoundRect(tempRect, cornerRadius, cornerRadius, shadowPaint)
             }
 
             // 2. Key Surface
-            val bgPaint = if (key.isActionKey) actionKeyBgPaint else keyBgPaint
+            val isEnter = (key.action is KeyAction.Enter)
             if (!isBorderless) {
-                canvas.drawRoundRect(vRect, cornerRadius, cornerRadius, bgPaint)
-            } else if (key.isPressed) {
-                // Translucent glow on press for borderless
-                canvas.drawRoundRect(vRect, cornerRadius, cornerRadius, actionKeyBgPaint)
+                val paint = when {
+                    pressed -> keyPressedBgPaint
+                    isEnter -> enterAccentBgPaint
+                    key.isActionKey -> actionKeyBgPaint
+                    else -> keyBgPaint
+                }
+                tempRect.set(drawLeft, drawTop, drawRight, drawBottom)
+                canvas.drawRoundRect(tempRect, cornerRadius, cornerRadius, paint)
+            } else if (pressed || isEnter) {
+                tempRect.set(drawLeft, drawTop, drawRight, drawBottom)
+                canvas.drawRoundRect(
+                    tempRect,
+                    cornerRadius,
+                    cornerRadius,
+                    if (pressed) keyPressedBgPaint else actionKeyBgPaint
+                )
             }
 
-            // 3. Specular 1px Top Highlight
-            if (!isBorderless && palette.specularBorderColor != 0) {
+            // 3. Subtle Top Rim Highlight
+            if (!isBorderless && !pressed && palette.specularBorderColor != 0) {
                 tempPath.reset()
-                tempPath.moveTo(vRect.left + cornerRadius * 0.5f, vRect.top + 0.5f)
-                tempPath.lineTo(vRect.right - cornerRadius * 0.5f, vRect.top + 0.5f)
+                tempPath.moveTo(drawLeft + cornerRadius * 0.45f, drawTop + 0.6f)
+                tempPath.lineTo(drawRight - cornerRadius * 0.45f, drawTop + 0.6f)
                 canvas.drawPath(tempPath, specularPaint)
             }
 
-            // 4. Primary Label (Optically Centered)
-            val pPaint = if (key.isActionKey) actionTextPaint else textPaint
-            pPaint.textSize = when {
-                key.action is KeyAction.Space -> 13f * density
-                key.action is KeyAction.ModeSymbol || key.action is KeyAction.ModeExtendedSymbol -> 14f * density
-                key.primaryLabel.length > 1 -> 18f * density
-                else -> 20.5f * density
-            }
-            pPaint.getFontMetrics(fontMetrics)
-            val baseline = vRect.centerY() - (fontMetrics.descent + fontMetrics.ascent) / 2f
-            canvas.drawText(key.primaryLabel, vRect.centerX(), baseline, pPaint)
-
-            // Shift Caps Lock bar indicator
-            if (key.action is KeyAction.Shift) {
-                if (isCapsLock) {
-                    val barWidth = 14f * density
-                    val barHeight = 2.5f * density
-                    val bLeft = vRect.centerX() - barWidth / 2f
-                    val bTop = vRect.bottom - 7f * density
-                    canvas.drawRoundRect(bLeft, bTop, bLeft + barWidth, bTop + barHeight, 2f * density, 2f * density, capsIndicatorPaint)
+            // 4. Icon or Primary Label
+            val cx = (drawLeft + drawRight) * 0.5f
+            val cy = (drawTop + drawBottom) * 0.5f
+            when (key.action) {
+                is KeyAction.Shift -> {
+                    val iconTint = if (isShifted || isCapsLock) palette.calloutAccentColor else palette.textColor
+                    drawCenteredVector(canvas, shiftDrawable, cx, cy, 20f * density, iconTint)
+                    if (isCapsLock) {
+                        val barWidth = 14f * density
+                        val barHeight = 2.5f * density
+                        val bLeft = cx - barWidth / 2f
+                        val bTop = drawBottom - 6.5f * density
+                        canvas.drawRoundRect(bLeft, bTop, bLeft + barWidth, bTop + barHeight, 2f * density, 2f * density, capsIndicatorPaint)
+                    }
+                }
+                is KeyAction.Backspace -> {
+                    drawCenteredVector(canvas, backspaceDrawable, cx, cy, 21f * density, palette.textColor)
+                }
+                is KeyAction.Enter -> {
+                    val d = when (enterActionType) {
+                        EditorInfo.IME_ACTION_SEARCH -> searchDrawable
+                        EditorInfo.IME_ACTION_SEND -> sendDrawable
+                        EditorInfo.IME_ACTION_GO, EditorInfo.IME_ACTION_NEXT -> nextDrawable
+                        EditorInfo.IME_ACTION_DONE -> doneDrawable
+                        else -> enterDrawable
+                    }
+                    val tint = if (enterActionType != EditorInfo.IME_ACTION_NONE) palette.calloutAccentColor else palette.textColor
+                    drawCenteredVector(canvas, d, cx, cy, 21f * density, tint)
+                }
+                is KeyAction.Space -> {
+                    spaceLabelPaint.textSize = 13f * density
+                    spaceLabelPaint.getFontMetrics(fontMetrics)
+                    val baseline = cy - (fontMetrics.descent + fontMetrics.ascent) / 2f
+                    canvas.drawText(key.primaryLabel, cx, baseline, spaceLabelPaint)
+                }
+                else -> {
+                    val pPaint = if (key.isActionKey) actionTextPaint else textPaint
+                    pPaint.textSize = when {
+                        key.action is KeyAction.ModeSymbol || key.action is KeyAction.ModeExtendedSymbol -> 14f * density
+                        key.primaryLabel.length > 1 -> 16f * density
+                        else -> 21f * density
+                    }
+                    pPaint.getFontMetrics(fontMetrics)
+                    val baseline = cy - (fontMetrics.descent + fontMetrics.ascent) / 2f
+                    canvas.drawText(key.primaryLabel, cx, baseline, pPaint)
                 }
             }
 
-            // 5. Secondary Key Hint (Top-Right Corner without shifting letter)
+            // 5. Secondary Key Hint (Top-Right Corner)
             if (showKeyHints && key.secondaryHint != null && layoutMode == KeyboardLayoutMode.ALPHA) {
                 hintPaint.textSize = 9f * density
-                val hintX = vRect.right - 5f * density
-                val hintY = vRect.top + 11.5f * density
+                val hintX = drawRight - 5f * density
+                val hintY = drawTop + 11.5f * density
                 canvas.drawText(key.secondaryHint, hintX, hintY, hintPaint)
             }
         }
 
-        // Draw Accent Overlay Callout if active
+        // Accent / Domain Callout Overlay
         if (activeCalloutKey != null && calloutAccents.isNotEmpty()) {
-            val cRadius = 14f * density
-            // Background card
+            val cRadius = 16f * density
             canvas.drawRoundRect(calloutRect, cRadius, cRadius, calloutBgPaint)
+            canvas.drawRoundRect(calloutRect, cRadius, cRadius, calloutBorderPaint)
 
-            // Accent items
             for (i in calloutAccents.indices) {
                 val itemRect = calloutItemRects[i]
                 if (i == activeAccentIndex) {
-                    canvas.drawRoundRect(itemRect, cRadius, cRadius, calloutHighlightPaint)
+                    canvas.drawRoundRect(itemRect, 12f * density, 12f * density, calloutHighlightPaint)
                 }
-                calloutTextPaint.textSize = 21f * density
+                val label = calloutAccents[i]
+                calloutTextPaint.textSize = if (label.length > 2) 14f * density else 20f * density
                 calloutTextPaint.getFontMetrics(fontMetrics)
                 val itemBase = itemRect.centerY() - (fontMetrics.descent + fontMetrics.ascent) / 2f
-                canvas.drawText(calloutAccents[i], itemRect.centerX(), itemBase, calloutTextPaint)
+                canvas.drawText(label, itemRect.centerX(), itemBase, calloutTextPaint)
             }
         }
+    }
+
+    private fun drawCenteredVector(
+        canvas: Canvas,
+        drawable: Drawable?,
+        cx: Float,
+        cy: Float,
+        sizePx: Float,
+        tintColor: Int
+    ) {
+        if (drawable == null) return
+        val half = (sizePx * 0.5f).toInt()
+        drawable.setBounds(cx.toInt() - half, cy.toInt() - half, cx.toInt() + half, cy.toInt() + half)
+        drawable.setTint(tintColor)
+        drawable.draw(canvas)
     }
 }

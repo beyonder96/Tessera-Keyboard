@@ -317,22 +317,22 @@ fun TactileSwitch(
     val transitionProgress by animateFloatAsState(
         targetValue = if (checked) 1f else 0f,
         animationSpec = spring(
-            dampingRatio = Spring.DampingRatioLowBouncy,
+            dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = Spring.StiffnessMediumLow
         ),
         label = "SwitchProgress"
     )
 
     val trackColor by animateColorAsState(
-        targetValue = if (checked) Color(0xFF282834) else ObsidianGlassSubtle,
+        targetValue = if (checked) LuminaCyan.copy(alpha = 0.30f) else ObsidianGlassSubtle,
         animationSpec = tween(durationMillis = 180),
         label = "TrackColor"
     )
 
-    val ledColor by animateColorAsState(
-        targetValue = if (checked) Color(0xFFF5F5F7) else Color(0xFF52525E),
+    val thumbColor by animateColorAsState(
+        targetValue = if (checked) LuminaCyan else Color(0xFF8E8E98),
         animationSpec = tween(durationMillis = 180),
-        label = "LedColor"
+        label = "ThumbColor"
     )
 
     Box(
@@ -343,7 +343,7 @@ fun TactileSwitch(
             .background(trackColor)
             .border(
                 1.dp,
-                if (checked) ActiveSpecularRimBrush else SpecularRimBrush,
+                if (checked) LuminaCyan.copy(alpha = 0.45f) else Color(0x20FFFFFF),
                 RoundedCornerShape(14.dp)
             )
             .clickable(
@@ -361,42 +361,10 @@ fun TactileSwitch(
             modifier = Modifier
                 .offset(x = travelDistance * transitionProgress)
                 .size(22.dp)
-                .shadow(4.dp, CircleShape, spotColor = if (checked) LuminaCyanGlow else ObsidianDeepShadow)
+                .shadow(3.dp, CircleShape, spotColor = if (checked) LuminaCyanGlow else ObsidianDeepShadow)
                 .clip(CircleShape)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            if (checked) Color(0xFF2B384E) else Color(0xFF262630),
-                            if (checked) Color(0xFF192232) else Color(0xFF1A1A22)
-                        )
-                    )
-                )
-                .border(
-                    1.dp,
-                    if (checked) LuminaCyan.copy(alpha = 0.6f) else Color(0x33FFFFFF),
-                    CircleShape
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(5.dp)
-                    .clip(CircleShape)
-                    .background(ledColor)
-                    .then(
-                        if (checked) {
-                            Modifier.drawWithCache {
-                                onDrawBehind {
-                                    drawCircle(
-                                        color = LuminaCyanGlow,
-                                        radius = size.width * 1.8f
-                                    )
-                                }
-                            }
-                        } else Modifier
-                    )
-            )
-        }
+                .background(thumbColor)
+        )
     }
 }
 

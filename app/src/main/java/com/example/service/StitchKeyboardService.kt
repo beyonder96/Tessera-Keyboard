@@ -1,91 +1,94 @@
 package com.example.service
 
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
-import com.example.manager.HapticEngine
-import com.example.manager.AcousticSoundEngine
-import com.example.manager.RecentEmojiManager
-import com.example.engine.InlineCalculatorEngine
-import com.example.ui.keyboard.TesseraKeyPlaneView
-import com.example.ui.keyboard.DynamicThemeResolver
-import com.example.ui.keyboard.KeyboardLayoutMode
-import com.example.ui.keyboard.KeyAction
-
-import com.example.R
-import com.example.BuildConfig
-import com.example.engine.PredictionEngine
-import com.example.manager.GhostTextManager
-import com.example.engine.ParticipativeAiEngine
-import com.example.engine.AiIntentMode
-import com.example.engine.AiSuggestionResult
-import com.example.activity.MainActivity
-import android.annotation.SuppressLint
-import android.inputmethodservice.InputMethodService
-import android.view.KeyEvent
-import android.view.MotionEvent
-import android.view.View
-import android.view.LayoutInflater
-import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.InputConnection
-import android.view.inputmethod.InputMethodManager
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
-import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.database.ContentObserver
+import android.graphics.Color
+import android.graphics.Outline
+import android.graphics.RectF
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.inputmethodservice.InputMethodService
 import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.provider.MediaStore
-import androidx.core.view.inputmethod.EditorInfoCompat
-import androidx.core.view.inputmethod.InputConnectionCompat
-import androidx.core.view.inputmethod.InputContentInfoCompat
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
-import androidx.core.content.ContextCompat
+import android.text.TextUtils
+import android.util.Log
+import android.util.TypedValue
+import android.view.ContextThemeWrapper
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.LayoutInflater
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewOutlineProvider
+import android.view.Window
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InlineSuggestionsRequest
+import android.view.inputmethod.InlineSuggestionsResponse
 import android.widget.FrameLayout
+import android.widget.GridLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import android.view.ContextThemeWrapper
-import android.os.Vibrator
-import android.os.VibrationEffect
-import android.os.Build
-import android.graphics.Color
-import android.graphics.drawable.Drawable
-import android.graphics.drawable.GradientDrawable
-import android.graphics.Typeface
-import android.graphics.Rect
-import android.view.Gravity
-import android.view.HapticFeedbackConstants
-import android.text.TextWatcher
-import android.text.Editable
-import android.widget.EditText
-import android.widget.ScrollView
-import android.widget.GridLayout
-import com.example.manager.ClipboardHistoryManager
-import com.example.manager.SnippetManager
-import com.example.ui.widget.SwipeTrailView
+import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.inputmethod.EditorInfoCompat
+import androidx.core.view.inputmethod.InputConnectionCompat
+import androidx.core.view.inputmethod.InputContentInfoCompat
+import com.example.BuildConfig
+import com.example.R
+import com.example.activity.MainActivity
+import com.example.engine.AiIntentMode
+import com.example.engine.AiSuggestionResult
 import com.example.engine.EmojiDictionary
-import android.text.SpannableStringBuilder
-import android.text.Spanned
-import android.text.style.SuperscriptSpan
-import android.text.style.RelativeSizeSpan
-import android.text.style.ForegroundColorSpan
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
+import com.example.engine.InlineCalculatorEngine
+import com.example.engine.ParticipativeAiEngine
+import com.example.engine.PredictionEngine
+import com.example.engine.TrajectoryPoint
+import com.example.manager.AcousticSoundEngine
+import com.example.manager.CachedClipboardImage
+import com.example.manager.ClipboardEntry
+import com.example.manager.ClipboardHistoryManager
+import com.example.manager.ClipboardImageStore
+import com.example.manager.GhostTextManager
+import com.example.manager.HapticEngine
+import com.example.manager.InlineAutofillManager
+import com.example.manager.LocalDictionaryManager
+import com.example.manager.RecentEmojiManager
+import com.example.manager.SnippetManager
+import com.example.ui.keyboard.DynamicThemeResolver
+import com.example.ui.keyboard.KeyboardLayoutMode
+import com.example.ui.keyboard.KeyboardPalette
+import com.example.ui.keyboard.TesseraKeyPlaneView
+import com.example.ui.widget.SwipeTrailView
 import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 
 class StitchKeyboardService : InputMethodService() {
 
@@ -93,55 +96,59 @@ class StitchKeyboardService : InputMethodService() {
     private lateinit var hapticEngine: HapticEngine
     private lateinit var acousticSoundEngine: AcousticSoundEngine
     private lateinit var recentEmojiManager: RecentEmojiManager
+    private lateinit var clipboardImageStore: ClipboardImageStore
+    private lateinit var clipboardHistoryManager: ClipboardHistoryManager
+    private lateinit var inlineAutofillManager: InlineAutofillManager
+
     private lateinit var cursorPadRoot: View
     private var isCursorSelecting = false
     private var lastGlideThrottleTime = 0L
-    private val swipeTrajectory = mutableListOf<com.example.engine.TrajectoryPoint>()
-
+    private val swipeTrajectory = mutableListOf<TrajectoryPoint>()
 
     private var isShifted = false
     private var isCapsLock = false
-    private var lastShiftClickTime = 0L
-    private lateinit var shiftText: TextView
-    private val alphabetKeys = mutableMapOf<Int, String>()
-    private val keyViewMap = mutableMapOf<Int, TextView>()
-    private val composingBuffer = java.lang.StringBuilder(32)
-    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
-    private val keyLocation = IntArray(2)
-    private val rootLocation = IntArray(2)
+    private val composingBuffer = StringBuilder(32)
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var localEditCount = 0
-    private val keyPositionCache = HashMap<Int, Pair<Float, Float>>()
-    private var spaceKeyView: TextView? = null
     private lateinit var numericRoot: View
-    private var isExtendedSymbolMode = false
-    
+
     private data class LastAutocorrection(
         val originalWord: String,
         val correctedWord: String
     )
+
     private var lastAutocorrection: LastAutocorrection? = null
     private var lastUndoneWord: String? = null
     private var justCommittedSpace = false
     private var lastSpaceTime = 0L
-    
+
     private val coroutineExceptionHandler = CoroutineExceptionHandler { _, throwable ->
         logServiceCrash("CoroutineScope", throwable)
     }
     private var serviceJob = SupervisorJob()
     private var scope = CoroutineScope(Dispatchers.Main + serviceJob + coroutineExceptionHandler)
+
     private lateinit var keyboardRoot: View
     private var mainInputView: View? = null
     private lateinit var voiceRoot: View
     private lateinit var emojiRoot: View
-    private lateinit var localDict: com.example.manager.LocalDictionaryManager
-    private lateinit var predictionEngine: com.example.engine.PredictionEngine
-    private val ghostTextManager = com.example.manager.GhostTextManager()
+    private lateinit var clipboardHistoryRoot: View
+    private lateinit var localDict: LocalDictionaryManager
+    private lateinit var predictionEngine: PredictionEngine
+    private val ghostTextManager = GhostTextManager()
     private var suggestionContainer: LinearLayout? = null
     private var currentThemedContext: Context? = null
 
-    // Emoji Search Mode
+    // Inline Autofill Views
+    private var inlineAutofillContainer: LinearLayout? = null
+    private var inlineAutofillScroll: HorizontalScrollView? = null
+    private var inlineAutofillScrollable: LinearLayout? = null
+    private var inlineAutofillPinned: LinearLayout? = null
+
+    // Emoji Search Mode & Lazy Grid
     private var isEmojiSearchMode = false
     private var emojiSearchQuery = ""
+    private var isEmojiGridBuilt = false
     private var emojiSearchModeContainer: View? = null
     private var emojiSearchActiveQuery: TextView? = null
     private var btnClearActiveEmojiSearch: View? = null
@@ -157,66 +164,61 @@ class StitchKeyboardService : InputMethodService() {
         "🎵", "⚽", "🏖️", "🏠", "⏰", "📚", "✅", "🚀"
     )
 
-    private fun getThemedColor(attrId: Int, defaultColor: Int): Int {
-        val ctx = currentThemedContext ?: this
-        val tv = android.util.TypedValue()
-        return if (ctx.theme.resolveAttribute(attrId, tv, true) && tv.data != 0) {
-            tv.data
-        } else {
-            defaultColor
-        }
-    }
-    private var suggestion1: android.widget.TextView? = null
-    private var suggestion2: android.widget.TextView? = null
-    private var suggestion3: android.widget.TextView? = null
+    private var suggestion1: TextView? = null
+    private var suggestion2: TextView? = null
+    private var suggestion3: TextView? = null
     private var incognitoBadge: View? = null
     private var incognitoIconIndicator: TextView? = null
     private var isIncognitoActive: Boolean = false
     private var isWordLearningEnabled: Boolean = true
-    private data class ClipboardImage(
-        val uri: android.net.Uri,
-        val mimeType: String,
-        val isScreenshot: Boolean = false
-    )
-    private var lastClipboardImage: ClipboardImage? = null
-    private var lastConsumedImageUri: android.net.Uri? = null
+
+    private var lastClipboardImage: CachedClipboardImage? = null
+    private var lastConsumedImageKey: String? = null
+    private var dismissedScreenshotKey: String? = null
     private var clipboardContainer: LinearLayout? = null
     private var clipboardTextPill: LinearLayout? = null
     private var clipboardTextLabel: TextView? = null
     private var clipboardImagePill: LinearLayout? = null
+    private var clipboardImageThumb: ImageView? = null
+    private var clipboardImageIcon: ImageView? = null
     private var clipboardImageLabel: TextView? = null
+    private var btnDismissClipboardPill: View? = null
     private var screenshotObserver: ContentObserver? = null
-    private var prefSuggestScreenshots = true
-    private var dragPill: android.view.View? = null
-    private var enterIcon: android.widget.ImageView? = null
+    private var clipboardCheckJob: Job? = null
+
+    private var dragPill: View? = null
     private var lastClipboardText: String? = null
     private var lastConsumedClip: String? = null
     private var clipboardDismissRunnable: Runnable? = null
     private var predictionJob: Job? = null
     private var lastQueriedWord: String = ""
     private var cachedKeyboardScale: Float = 1.0f
+
+    // Preferences
     private var prefHapticFeedback = true
     private var prefHapticDurationMs = 15
     private var prefNumberRow = false
+    private var prefAbnt2Layout = false
     private var prefGlideTyping = true
     private var prefSoundFeedback = false
     private var prefKeyPopup = true
     private var prefAutocorrect = true
+    private var prefSmartAbbr = true
     private var prefAutoCapitalize = true
     private var prefDoubleSpacePeriod = true
+    private var prefSuggestScreenshots = true
     private var prefKeyShape = "squircle"
     private var prefKeyHints = true
     private var prefOneHandedMode = "off"
     private var prefGlideTrailStyle = "Theme"
-    private var prefTranslateTarget = "Inglês"
     private var prefFlickAccents = true
     private var prefSwipeDownHide = true
     private var prefUndoDelete = true
-    private val swipeDeletedAccumulator = java.lang.StringBuilder()
+    private var prefAdaptiveHitboxes = true
+
+    private val swipeDeletedAccumulator = StringBuilder()
     private var lastSwipeDeletedText: String? = null
     private var undoDismissRunnable: Runnable? = null
-    private val backspaceHandler = android.os.Handler(android.os.Looper.getMainLooper())
-    private var backspaceRunnable: Runnable? = null
     private val snippetManager by lazy { SnippetManager(this) }
     private var oneHandedLeftPanel: View? = null
     private var oneHandedRightPanel: View? = null
@@ -224,13 +226,12 @@ class StitchKeyboardService : InputMethodService() {
 
     // IA Participativa (Copiloto Inteligente)
     private var prefAiParticipative = true
-    private var prefAiPassiveContinuous = false
     private var prefAiProvider = "groq"
     private var prefGroqApiKey = ""
     private var prefGeminiApiKey = ""
     private var prefAiDebounceMs = 1200L
 
-    private var aiWatcherJob: kotlinx.coroutines.Job? = null
+    private var aiWatcherJob: Job? = null
     private var activeAiSuggestion: AiSuggestionResult? = null
     private var lastAiReplacedText: String? = null
     private var lastAiInsertedLength: Int = 0
@@ -240,46 +241,45 @@ class StitchKeyboardService : InputMethodService() {
     private var keyAiWandTop: View? = null
     private var keyAiWandStrip: View? = null
 
-    private val keyHintsMap = mapOf(
-        R.id.key_q to "1", R.id.key_w to "2", R.id.key_e to "3", R.id.key_r to "4", R.id.key_t to "5",
-        R.id.key_y to "6", R.id.key_u to "7", R.id.key_i to "8", R.id.key_o to "9", R.id.key_p to "0",
-        R.id.key_a to "@", R.id.key_s to "#", R.id.key_d to "$", R.id.key_f to "%", R.id.key_g to "&",
-        R.id.key_h to "*", R.id.key_j to "-", R.id.key_k to "+", R.id.key_l to "=",
-        R.id.key_z to "(", R.id.key_x to ")", R.id.key_c to "/", R.id.key_v to "\\",
-        R.id.key_b to "'", R.id.key_n to "\"", R.id.key_m to "?"
-    )
-    
-    // Novas instâncias e views
-    private lateinit var clipboardHistoryManager: ClipboardHistoryManager
-    private lateinit var clipboardHistoryRoot: View
     private var clipboardListener: ClipboardManager.OnPrimaryClipChangedListener? = null
     private var swipeTrailView: SwipeTrailView? = null
-    private var numberRowContainer: View? = null
-    private val keyBoundsMap = mutableMapOf<Char, Rect>()
 
-    // Wave animation bars
+    // Voice recognition
     private var speechRecognizer: SpeechRecognizer? = null
     private var isListening = false
     private var voiceText: TextView? = null
-
     private var waveJob: Job? = null
 
-    // Key preview popups
+    // Key preview popup (positioned from TesseraKeyPlaneView coordinates)
     private lateinit var previewPopup: View
     private lateinit var previewPopupText: TextView
-    
-    private var vibrator: android.os.Vibrator? = null
-    private var audioManager: android.media.AudioManager? = null
-    private var inputMethodManager: android.view.inputmethod.InputMethodManager? = null
+    private var planeOffsetX = 0f
+    private var planeOffsetY = 0f
+    private var planeOffsetCached = false
+
+    private var currentTheme = "Dark"
+    private var isSymbolMode = false
+    private var isExtendedSymbolMode = false
+    private var isAiBannerLayoutActive = false
 
     private fun logServiceCrash(tag: String, t: Throwable) {
-        android.util.Log.e("StitchKeyboardService", "Crash in $tag: ${t.message}", t)
+        Log.e("StitchKeyboardService", "Crash in $tag: ${t.message}", t)
         try {
-            getSharedPreferences("StitchPrefs", android.content.Context.MODE_PRIVATE)
+            getSharedPreferences("StitchPrefs", Context.MODE_PRIVATE)
                 .edit()
-                .putString("LAST_SERVICE_CRASH", "[$tag] ${t.javaClass.simpleName}: ${t.message}\n${android.util.Log.getStackTraceString(t)}")
+                .putString("LAST_SERVICE_CRASH", "[$tag] ${t.javaClass.simpleName}: ${t.message}\n${Log.getStackTraceString(t)}")
                 .apply()
         } catch (_: Throwable) {}
+    }
+
+    private fun getThemedColor(attrId: Int, defaultColor: Int): Int {
+        val ctx = currentThemedContext ?: this
+        val tv = TypedValue()
+        return if (ctx.theme.resolveAttribute(attrId, tv, true) && tv.data != 0) {
+            tv.data
+        } else {
+            defaultColor
+        }
     }
 
     override fun onCreate() {
@@ -288,30 +288,31 @@ class StitchKeyboardService : InputMethodService() {
             val themePref = if (isIncognitoActive) {
                 "Incognito"
             } else {
-                getSharedPreferences("StitchPrefs", android.content.Context.MODE_PRIVATE).getString("KEYBOARD_THEME", "Dark") ?: "Dark"
+                getSharedPreferences("StitchPrefs", Context.MODE_PRIVATE).getString("KEYBOARD_THEME", "Dark") ?: "Dark"
             }
-            val themeResId = when (themePref) {
-                "Light" -> R.style.Theme_Tessera_Light
-                "Amoled" -> R.style.Theme_Tessera_Amoled
-                "Cyberpunk" -> R.style.Theme_Tessera_Cyberpunk
-                "Nord" -> R.style.Theme_Tessera_Nord
-                "Monet" -> R.style.Theme_Tessera_Monet
-                "Incognito" -> R.style.Theme_Tessera_Incognito
-                else -> R.style.Theme_Tessera_Dark
-            }
-            currentThemedContext = ContextThemeWrapper(this, themeResId)
+            currentTheme = themePref
+            currentThemedContext = ContextThemeWrapper(this, resolveThemeResId(themePref))
 
-            localDict = com.example.manager.LocalDictionaryManager(this)
-            predictionEngine = com.example.engine.PredictionEngine(localDict, this)
+            localDict = LocalDictionaryManager(this)
+            predictionEngine = PredictionEngine(localDict, this)
             hapticEngine = HapticEngine(this)
             acousticSoundEngine = AcousticSoundEngine(this)
             acousticSoundEngine.init()
             recentEmojiManager = RecentEmojiManager(this)
-            clipboardHistoryManager = ClipboardHistoryManager(this)
+            clipboardImageStore = ClipboardImageStore(this)
+            clipboardHistoryManager = ClipboardHistoryManager(this, clipboardImageStore)
+            inlineAutofillManager = InlineAutofillManager(this)
+
+            scope.launch(Dispatchers.IO) {
+                clipboardImageStore.pruneUnused(clipboardHistoryManager.getActiveImageFileNames())
+            }
+
             try {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                 clipboardListener = ClipboardManager.OnPrimaryClipChangedListener {
                     lastConsumedClip = null
+                    lastConsumedImageKey = null
+                    dismissedScreenshotKey = null
                     syncSystemClipboardToHistory()
                     if (::clipboardHistoryRoot.isInitialized && clipboardHistoryRoot.visibility == View.VISIBLE) {
                         renderClipboardHistory()
@@ -321,23 +322,53 @@ class StitchKeyboardService : InputMethodService() {
                 }
                 cm?.addPrimaryClipChangedListener(clipboardListener)
             } catch (_: Exception) {}
-            vibrator = getSystemService(android.content.Context.VIBRATOR_SERVICE) as? android.os.Vibrator
-            audioManager = getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager
-            inputMethodManager = getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+
             refreshPreferences()
-            val rawScale = getSharedPreferences("StitchPrefs", android.content.Context.MODE_PRIVATE).getFloat("KEYBOARD_SCALE", 1.0f)
+            val rawScale = getSharedPreferences("StitchPrefs", Context.MODE_PRIVATE).getFloat("KEYBOARD_SCALE", 1.0f)
             cachedKeyboardScale = if (rawScale.isNaN() || rawScale.isInfinite() || rawScale < 0.5f) 1.0f else rawScale.coerceIn(0.6f, 1.4f)
         } catch (t: Throwable) {
             logServiceCrash("onCreate", t)
         }
     }
 
+    private fun resolveThemeResId(themeName: String): Int = when (themeName) {
+        "Light" -> R.style.Theme_Tessera_Light
+        "Amoled" -> R.style.Theme_Tessera_Amoled
+        "Cyberpunk" -> R.style.Theme_Tessera_Cyberpunk
+        "Nord" -> R.style.Theme_Tessera_Nord
+        "Monet" -> R.style.Theme_Tessera_Monet
+        "Incognito" -> R.style.Theme_Tessera_Incognito
+        else -> R.style.Theme_Tessera_Dark
+    }
+
     private fun refreshPreferences() {
-        val sp = getSharedPreferences("StitchPrefs", android.content.Context.MODE_PRIVATE)
+        val sp = getSharedPreferences("StitchPrefs", Context.MODE_PRIVATE)
         prefHapticFeedback = sp.getBoolean("PREF_HAPTIC_FEEDBACK", true)
         prefHapticDurationMs = sp.getInt("PREF_HAPTIC_DURATION_MS", 15)
         prefNumberRow = sp.getBoolean("PREF_NUMBER_ROW", false)
+        prefAbnt2Layout = sp.getBoolean("PREF_ABNT2_LAYOUT", false)
         prefGlideTyping = sp.getBoolean("PREF_GLIDE_TYPING", true)
+        prefSoundFeedback = sp.getBoolean("PREF_SOUND_FEEDBACK", false)
+        prefKeyPopup = sp.getBoolean("PREF_KEY_POPUP", true)
+        prefAutocorrect = sp.getBoolean("PREF_AUTOCORRECT", true)
+        prefSmartAbbr = sp.getBoolean("PREF_SMART_ABBR", true)
+        prefAutoCapitalize = sp.getBoolean("PREF_AUTO_CAP", true)
+        prefDoubleSpacePeriod = sp.getBoolean("PREF_DOUBLE_SPACE_PERIOD", true)
+        prefSuggestScreenshots = sp.getBoolean("PREF_SUGGEST_SCREENSHOTS", true)
+        prefKeyShape = sp.getString("PREF_KEY_SHAPE", "squircle") ?: "squircle"
+        prefKeyHints = sp.getBoolean("PREF_KEY_HINTS", true)
+        prefOneHandedMode = sp.getString("PREF_ONE_HANDED_MODE", "off") ?: "off"
+        prefGlideTrailStyle = sp.getString("PREF_GLIDE_TRAIL_STYLE", "Theme") ?: "Theme"
+        prefFlickAccents = sp.getBoolean("PREF_FLICK_ACCENTS", true)
+        prefSwipeDownHide = sp.getBoolean("PREF_SWIPE_DOWN_HIDE", true)
+        prefUndoDelete = sp.getBoolean("PREF_UNDO_DELETE", true)
+        prefAdaptiveHitboxes = sp.getBoolean("PREF_ADAPTIVE_HITBOXES", true)
+        prefAiParticipative = sp.getBoolean("PREF_AI_PARTICIPATIVE", true)
+        prefAiProvider = sp.getString("PREF_AI_PROVIDER", "groq") ?: "groq"
+        prefGroqApiKey = sp.getString("PREF_GROQ_API_KEY", "") ?: ""
+        prefGeminiApiKey = sp.getString("PREF_GEMINI_API_KEY", "") ?: ""
+        prefAiDebounceMs = sp.getLong("PREF_AI_DEBOUNCE_MS", 1200L)
+
         if (::hapticEngine.isInitialized) {
             hapticEngine.isEnabled = prefHapticFeedback
             hapticEngine.durationMs = prefHapticDurationMs
@@ -349,33 +380,26 @@ class StitchKeyboardService : InputMethodService() {
             acousticSoundEngine.volume = soundVolume
             acousticSoundEngine.isEnabled = prefSoundFeedback
         }
-        val adaptiveHitboxes = sp.getBoolean("PREF_ADAPTIVE_HITBOXES", true)
-        tesseraKeyPlane?.isAdaptiveHitboxesEnabled = adaptiveHitboxes
-        prefSoundFeedback = sp.getBoolean("PREF_SOUND_FEEDBACK", false)
-        prefKeyPopup = sp.getBoolean("PREF_KEY_POPUP", true)
-        prefAutocorrect = sp.getBoolean("PREF_AUTOCORRECT", true)
-        prefAutoCapitalize = sp.getBoolean("PREF_AUTO_CAP", true)
-        prefDoubleSpacePeriod = sp.getBoolean("PREF_DOUBLE_SPACE_PERIOD", true)
-        prefSuggestScreenshots = sp.getBoolean("PREF_SUGGEST_SCREENSHOTS", true)
-        prefKeyShape = sp.getString("PREF_KEY_SHAPE", "squircle") ?: "squircle"
-        prefKeyHints = sp.getBoolean("PREF_KEY_HINTS", true)
-        prefOneHandedMode = sp.getString("PREF_ONE_HANDED_MODE", "off") ?: "off"
-        prefGlideTrailStyle = sp.getString("PREF_GLIDE_TRAIL_STYLE", "Theme") ?: "Theme"
-        prefTranslateTarget = sp.getString("PREF_TRANSLATE_TARGET", "Inglês") ?: "Inglês"
-        prefFlickAccents = sp.getBoolean("PREF_FLICK_ACCENTS", true)
-        prefSwipeDownHide = sp.getBoolean("PREF_SWIPE_DOWN_HIDE", true)
-        prefUndoDelete = sp.getBoolean("PREF_UNDO_DELETE", true)
-        prefAiParticipative = sp.getBoolean("PREF_AI_PARTICIPATIVE", true)
-        prefAiPassiveContinuous = sp.getBoolean("PREF_AI_PASSIVE_CONTINUOUS", false)
-        prefAiProvider = sp.getString("PREF_AI_PROVIDER", "groq") ?: "groq"
-        prefGroqApiKey = sp.getString("PREF_GROQ_API_KEY", "") ?: ""
-        prefGeminiApiKey = sp.getString("PREF_GEMINI_API_KEY", "") ?: ""
-        prefAiDebounceMs = sp.getLong("PREF_AI_DEBOUNCE_MS", 1200L)
+        if (::predictionEngine.isInitialized) {
+            predictionEngine.isSmartAbbrEnabled = prefSmartAbbr
+        }
+
+        tesseraKeyPlane?.apply {
+            isAdaptiveHitboxesEnabled = prefAdaptiveHitboxes
+            useAbnt2Layout = prefAbnt2Layout
+            showNumberRow = prefNumberRow
+            showKeyHints = prefKeyHints
+            keyShape = prefKeyShape
+            isGlideEnabled = prefGlideTyping
+            isFlickAccentsEnabled = prefFlickAccents
+            isSwipeDownHideEnabled = prefSwipeDownHide
+            showKeyPopup = prefKeyPopup
+        }
     }
 
     private fun getActiveAiApiKey(): String {
         return try {
-            val sp = getSharedPreferences("StitchPrefs", android.content.Context.MODE_PRIVATE)
+            val sp = getSharedPreferences("StitchPrefs", Context.MODE_PRIVATE)
             val provider = sp.getString("PREF_AI_PROVIDER", prefAiProvider) ?: prefAiProvider
             prefAiProvider = provider
             if (provider.equals("gemini", ignoreCase = true)) {
@@ -396,37 +420,67 @@ class StitchKeyboardService : InputMethodService() {
         }
     }
 
+    override fun onCreateInlineSuggestionsRequest(uiExtras: Bundle): InlineSuggestionsRequest? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        if (!::inlineAutofillManager.isInitialized) return null
+        val palette = DynamicThemeResolver.resolve(this, currentTheme)
+        return inlineAutofillManager.createRequest(uiExtras, palette)
+    }
+
+    override fun onInlineSuggestionsResponse(response: InlineSuggestionsResponse): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+        if (!::inlineAutofillManager.isInitialized || !::keyboardRoot.isInitialized) return false
+        inlineAutofillManager.handleResponse(
+            response = response,
+            scrollView = inlineAutofillScroll,
+            scrollableContainer = inlineAutofillScrollable,
+            pinnedContainer = inlineAutofillPinned
+        ) { _ ->
+            updateTopStripVisibility()
+        }
+        return true
+    }
+
     override fun onCreateInputView(): View {
         try {
             val themePref = if (isIncognitoActive) {
                 "Incognito"
             } else {
-                getSharedPreferences("StitchPrefs", android.content.Context.MODE_PRIVATE).getString("KEYBOARD_THEME", "Dark") ?: "Dark"
+                getSharedPreferences("StitchPrefs", Context.MODE_PRIVATE).getString("KEYBOARD_THEME", "Dark") ?: "Dark"
             }
             currentTheme = themePref
-            val themeResId = when (themePref) {
-                "Light" -> R.style.Theme_Tessera_Light
-                "Amoled" -> R.style.Theme_Tessera_Amoled
-                "Cyberpunk" -> R.style.Theme_Tessera_Cyberpunk
-                "Nord" -> R.style.Theme_Tessera_Nord
-                "Monet" -> R.style.Theme_Tessera_Monet
-                "Incognito" -> R.style.Theme_Tessera_Incognito
-                else -> R.style.Theme_Tessera_Dark
-            }
-            val themedContext = ContextThemeWrapper(this, themeResId)
+            val themedContext = ContextThemeWrapper(this, resolveThemeResId(themePref))
             currentThemedContext = themedContext
+
             val keyboardView = LayoutInflater.from(themedContext)
                 .inflate(R.layout.stitch_keyboard_layout, null)
-            keyPositionCache.clear()
+
+            planeOffsetCached = false
+            isEmojiGridBuilt = false
 
             keyboardRoot = keyboardView.findViewById(R.id.keyboard_root)
             voiceRoot = keyboardView.findViewById(R.id.voice_ui_root)
             emojiRoot = keyboardView.findViewById(R.id.emoji_ui_root)
             numericRoot = keyboardView.findViewById(R.id.numeric_keypad_root)
+            clipboardHistoryRoot = keyboardView.findViewById(R.id.clipboard_history_ui_root)
+            cursorPadRoot = keyboardView.findViewById(R.id.cursor_pad_root)
             dragPill = keyboardView.findViewById(R.id.drag_pill)
             topCommandsBar = keyboardView.findViewById(R.id.top_commands_bar)
 
-            cursorPadRoot = keyboardView.findViewById(R.id.cursor_pad_root)
+            inlineAutofillContainer = keyboardView.findViewById(R.id.inline_autofill_container)
+            inlineAutofillScroll = keyboardView.findViewById(R.id.inline_autofill_scroll)
+            inlineAutofillScrollable = keyboardView.findViewById(R.id.inline_autofill_scrollable)
+            inlineAutofillPinned = keyboardView.findViewById(R.id.inline_autofill_pinned)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && inlineAutofillScroll != null && inlineAutofillScrollable != null) {
+                inlineAutofillManager.bindScrollClipping(inlineAutofillScroll!!, inlineAutofillScrollable!!)
+            }
+
+            tesseraKeyPlane = keyboardView.findViewById(R.id.tessera_key_plane)
+            tesseraKeyPlane?.let { setupTesseraKeyPlane(it) }
+
+            swipeTrailView = keyboardView.findViewById(R.id.swipe_trail_view)
+            updateTrailColor(themedContext)
+
             keyboardView.findViewById<View>(R.id.key_cursor_top)?.setOnClickListener {
                 if (::hapticEngine.isInitialized) hapticEngine.performSpecialKey(keyboardRoot)
                 if (::acousticSoundEngine.isInitialized) acousticSoundEngine.playSound(isSpecialKey = true)
@@ -457,51 +511,25 @@ class StitchKeyboardService : InputMethodService() {
                 openEmojiCategories()
             }
 
-            // Key preview popup elements
             previewPopup = keyboardView.findViewById(R.id.key_preview_popup)
-            voiceText = keyboardView.findViewById(R.id.voice_text)
             previewPopupText = keyboardView.findViewById(R.id.key_preview_text)
-
-            clipboardHistoryRoot = keyboardView.findViewById(R.id.clipboard_history_ui_root)
-            swipeTrailView = keyboardView.findViewById(R.id.swipe_trail_view)
-            
-            // Trail color dinâmico
-            val trailColor = when (prefGlideTrailStyle) {
-                "Cyan" -> Color.parseColor("#00F5FF")
-                "Magenta" -> Color.parseColor("#FF007F")
-                "Amber" -> Color.parseColor("#F59E0B")
-                "White" -> Color.WHITE
-                else -> {
-                    val typedGlow = android.util.TypedValue()
-                    themedContext.theme.resolveAttribute(R.attr.stitchGlowColor, typedGlow, true)
-                    typedGlow.data
-                }
-            }
-            swipeTrailView?.setTrailColor(trailColor)
+            voiceText = keyboardView.findViewById(R.id.voice_text)
 
             // One-Handed mode panels
             oneHandedLeftPanel = keyboardView.findViewById(R.id.one_handed_left_panel)
             oneHandedRightPanel = keyboardView.findViewById(R.id.one_handed_right_panel)
 
             keyboardView.findViewById<View>(R.id.btn_one_handed_switch_left)?.setOnClickListener {
-                playClickFeedback()
-                triggerVibration()
-                setOneHandedMode("left")
+                playClickFeedback(); triggerVibration(); setOneHandedMode("left")
             }
             keyboardView.findViewById<View>(R.id.btn_one_handed_expand_left)?.setOnClickListener {
-                playClickFeedback()
-                triggerVibration()
-                setOneHandedMode("off")
+                playClickFeedback(); triggerVibration(); setOneHandedMode("off")
             }
             keyboardView.findViewById<View>(R.id.btn_one_handed_switch_right)?.setOnClickListener {
-                playClickFeedback()
-                triggerVibration()
-                setOneHandedMode("right")
+                playClickFeedback(); triggerVibration(); setOneHandedMode("right")
             }
             keyboardView.findViewById<View>(R.id.btn_one_handed_expand_right)?.setOnClickListener {
-                playClickFeedback()
-                triggerVibration()
-                setOneHandedMode("off")
+                playClickFeedback(); triggerVibration(); setOneHandedMode("off")
             }
             keyboardView.findViewById<View>(R.id.key_one_handed_top)?.setOnClickListener {
                 playClickFeedback()
@@ -515,10 +543,7 @@ class StitchKeyboardService : InputMethodService() {
             }
             applyOneHandedModeVisuals()
 
-            // Hardware blur da janela
-            window?.window?.let { win ->
-                applyGlassmorphismBlur(win)
-            }
+            window?.window?.let { win -> applyGlassmorphismBlur(win) }
 
             keyboardView.findViewById<View>(R.id.btn_close_clipboard)?.setOnClickListener {
                 playClickFeedback()
@@ -530,18 +555,10 @@ class StitchKeyboardService : InputMethodService() {
                 clipboardHistoryManager.clearUnpinned()
                 renderClipboardHistory()
             }
-            keyboardView.findViewById<View>(R.id.btn_action_select_all)?.setOnClickListener {
-                performSelectAll()
-            }
-            keyboardView.findViewById<View>(R.id.btn_action_copy)?.setOnClickListener {
-                performCopy()
-            }
-            keyboardView.findViewById<View>(R.id.btn_action_cut)?.setOnClickListener {
-                performCut()
-            }
-            keyboardView.findViewById<View>(R.id.btn_action_paste)?.setOnClickListener {
-                performPaste()
-            }
+            keyboardView.findViewById<View>(R.id.btn_action_select_all)?.setOnClickListener { performSelectAll() }
+            keyboardView.findViewById<View>(R.id.btn_action_copy)?.setOnClickListener { performCopy() }
+            keyboardView.findViewById<View>(R.id.btn_action_cut)?.setOnClickListener { performCut() }
+            keyboardView.findViewById<View>(R.id.btn_action_paste)?.setOnClickListener { performPaste() }
 
             keyboardView.findViewById<View>(R.id.btn_close_voice)?.setOnClickListener {
                 stopListening()
@@ -552,21 +569,16 @@ class StitchKeyboardService : InputMethodService() {
             keyboardView.findViewById<View>(R.id.btn_mic_action)?.setOnClickListener {
                 if (isListening) stopListening() else startListening()
             }
-            keyboardView.findViewById<View>(R.id.btn_close_emoji)?.setOnClickListener {
-                if (::emojiRoot.isInitialized) emojiRoot.visibility = View.GONE
-                if (::keyboardRoot.isInitialized) keyboardRoot.visibility = View.VISIBLE
-            }
 
-            setupKeys(keyboardView)
-            setupNumberRow(keyboardView)
-            setupEmojiKeyboard(keyboardView)
-            setupCommandKeys(keyboardView)
+            setupTopCommandBar(keyboardView)
+            setupEmojiListeners(keyboardView)
             setupSuggestionBar(keyboardView)
             setupDragResizer(keyboardView)
             setupNumericKeyboard(keyboardView)
-            val scalePref = getSharedPreferences("StitchPrefs", android.content.Context.MODE_PRIVATE).getFloat("KEYBOARD_SCALE", 1.0f)
-            cachedKeyboardScale = scalePref
-            applyKeyboardScale(scalePref)
+
+            val scalePref = getSharedPreferences("StitchPrefs", Context.MODE_PRIVATE).getFloat("KEYBOARD_SCALE", 1.0f)
+            cachedKeyboardScale = if (scalePref.isNaN() || scalePref.isInfinite() || scalePref < 0.5f) 1.0f else scalePref.coerceIn(0.6f, 1.4f)
+            applyKeyboardScale(cachedKeyboardScale)
 
             applyFooterBottomPadding(computeKeyboardBottomPadding(0))
             ViewCompat.setOnApplyWindowInsetsListener(keyboardView) { _, insets ->
@@ -577,149 +589,124 @@ class StitchKeyboardService : InputMethodService() {
 
             keyboardView.post {
                 ViewCompat.requestApplyInsets(keyboardView)
-                applyKeyboardScale(scalePref)
-                prewarmKeyPositions()
+                applyKeyboardScale(cachedKeyboardScale)
+                cachePlaneOffset()
             }
 
             mainInputView = keyboardView
             applyKeyShapeDrawables(keyboardView)
+            applyThemeToLiveViews(themePref)
             return keyboardView
         } catch (e: Exception) {
             val errorView = TextView(this)
-            errorView.text = "Error loading keyboard:\n${e.message}\n${e.stackTraceToString()}"
-            errorView.setTextColor(android.graphics.Color.WHITE)
-            errorView.setBackgroundColor(android.graphics.Color.RED)
+            errorView.text = "Erro ao carregar teclado:\n${e.message}"
+            errorView.setTextColor(Color.WHITE)
+            errorView.setBackgroundColor(Color.parseColor("#1C1917"))
             return errorView
         }
     }
 
+    private fun updateTrailColor(ctx: Context) {
+        val trailColor = when (prefGlideTrailStyle) {
+            "Cyan" -> Color.parseColor("#00F5FF")
+            "Magenta" -> Color.parseColor("#FF007F")
+            "Amber" -> Color.parseColor("#F59E0B")
+            "White" -> Color.WHITE
+            else -> {
+                val palette = DynamicThemeResolver.resolve(this, currentTheme)
+                palette.calloutAccentColor
+            }
+        }
+        swipeTrailView?.setTrailColor(trailColor)
+    }
+
+    private fun applyThemeToLiveViews(themeName: String) {
+        val palette = DynamicThemeResolver.resolve(this, themeName)
+        tesseraKeyPlane?.setPalette(palette)
+        currentThemedContext?.let { updateTrailColor(it) }
+
+        if (::keyboardRoot.isInitialized) {
+            keyboardRoot.background = createRoundedChassisDrawable(palette.bgColor, palette.specularBorderColor)
+        }
+        if (::numericRoot.isInitialized) {
+            numericRoot.background = createRoundedChassisDrawable(palette.bgColor, palette.specularBorderColor)
+        }
+        if (::cursorPadRoot.isInitialized) {
+            cursorPadRoot.background = createRoundedChassisDrawable(palette.bgColor, palette.specularBorderColor)
+        }
+        if (::clipboardHistoryRoot.isInitialized) {
+            clipboardHistoryRoot.background = createRoundedChassisDrawable(palette.bgColor, palette.specularBorderColor)
+        }
+        if (::voiceRoot.isInitialized) {
+            voiceRoot.setBackgroundColor(palette.bgColor)
+        }
+
+        // Update top command bar icon tints
+        topCommandsBar?.let { bar ->
+            if (bar is LinearLayout) {
+                for (i in 0 until bar.childCount) {
+                    val child = bar.getChildAt(i)
+                    if (child is FrameLayout && child.childCount > 0) {
+                        (child.getChildAt(0) as? ImageView)?.setColorFilter(palette.textColor)
+                    }
+                }
+            }
+        }
+        suggestion1?.setTextColor(palette.textColor)
+        suggestion2?.setTextColor(palette.textColor)
+        suggestion3?.setTextColor(palette.textColor)
+    }
+
+    private fun createRoundedChassisDrawable(bgColor: Int, borderColor: Int): Drawable {
+        val density = resources.displayMetrics.density
+        val radius = 22f * density
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(bgColor)
+            cornerRadii = floatArrayOf(radius, radius, radius, radius, 0f, 0f, 0f, 0f)
+            setStroke((0.8f * density).toInt().coerceAtLeast(1), borderColor)
+        }
+    }
+
+    private fun cachePlaneOffset() {
+        val plane = tesseraKeyPlane ?: return
+        if (!::keyboardRoot.isInitialized || !plane.isAttachedToWindow || !keyboardRoot.isAttachedToWindow) return
+        val pLoc = IntArray(2)
+        val rLoc = IntArray(2)
+        plane.getLocationInWindow(pLoc)
+        keyboardRoot.getLocationInWindow(rLoc)
+        planeOffsetX = (pLoc[0] - rLoc[0]).toFloat()
+        planeOffsetY = (pLoc[1] - rLoc[1]).toFloat()
+        planeOffsetCached = true
+    }
+
     private fun computeKeyboardBottomPadding(navBarBottomPx: Int): Int {
         val density = resources.displayMetrics.density
-        val isLandscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val extraClearancePx = ((if (isLandscape) 12f else 20f) * density).toInt()
-        val minFooterPx = ((if (isLandscape) 28f else 58f) * density).toInt()
+        val minFooterPx = ((if (isLandscape) 28f else 54f) * density).toInt()
         return (navBarBottomPx.coerceAtLeast(0) + extraClearancePx).coerceAtLeast(minFooterPx)
     }
 
     private fun applyFooterBottomPadding(targetBottomPx: Int) {
-        var keyboardRootChanged = false
         if (::keyboardRoot.isInitialized && keyboardRoot.paddingBottom != targetBottomPx) {
-            keyboardRoot.setPadding(
-                keyboardRoot.paddingLeft,
-                keyboardRoot.paddingTop,
-                keyboardRoot.paddingRight,
-                targetBottomPx
-            )
-            keyboardRootChanged = true
+            keyboardRoot.setPadding(keyboardRoot.paddingLeft, keyboardRoot.paddingTop, keyboardRoot.paddingRight, targetBottomPx)
+            keyboardRoot.post { cachePlaneOffset() }
         }
         if (::numericRoot.isInitialized && numericRoot.paddingBottom != targetBottomPx) {
-            numericRoot.setPadding(
-                numericRoot.paddingLeft,
-                numericRoot.paddingTop,
-                numericRoot.paddingRight,
-                targetBottomPx
-            )
+            numericRoot.setPadding(numericRoot.paddingLeft, numericRoot.paddingTop, numericRoot.paddingRight, targetBottomPx)
         }
         val density = resources.displayMetrics.density
         val base8dp = (8 * density).toInt()
         val overlayBottomPx = maxOf(base8dp, targetBottomPx)
         if (::emojiRoot.isInitialized && emojiRoot.paddingBottom != overlayBottomPx) {
-            emojiRoot.setPadding(
-                emojiRoot.paddingLeft,
-                emojiRoot.paddingTop,
-                emojiRoot.paddingRight,
-                overlayBottomPx
-            )
+            emojiRoot.setPadding(emojiRoot.paddingLeft, emojiRoot.paddingTop, emojiRoot.paddingRight, overlayBottomPx)
         }
         if (::cursorPadRoot.isInitialized && cursorPadRoot.paddingBottom != overlayBottomPx) {
-            cursorPadRoot.setPadding(
-                cursorPadRoot.paddingLeft,
-                cursorPadRoot.paddingTop,
-                cursorPadRoot.paddingRight,
-                overlayBottomPx
-            )
+            cursorPadRoot.setPadding(cursorPadRoot.paddingLeft, cursorPadRoot.paddingTop, cursorPadRoot.paddingRight, overlayBottomPx)
         }
         if (::clipboardHistoryRoot.isInitialized && clipboardHistoryRoot.paddingBottom != overlayBottomPx) {
-            clipboardHistoryRoot.setPadding(
-                clipboardHistoryRoot.paddingLeft,
-                clipboardHistoryRoot.paddingTop,
-                clipboardHistoryRoot.paddingRight,
-                overlayBottomPx
-            )
-        }
-        if (keyboardRootChanged) {
-            keyboardRoot.post { prewarmKeyPositions() }
-        }
-    }
-
-    private fun prewarmKeyPositions() {
-        if (!::keyboardRoot.isInitialized) return
-        keyboardRoot.getLocationInWindow(rootLocation)
-        keyBoundsMap.clear()
-        val screenLoc = IntArray(2)
-        for ((id, keyView) in keyViewMap) {
-            keyView.getLocationInWindow(keyLocation)
-            keyPositionCache[id] = Pair(
-                (keyLocation[0] - rootLocation[0]).toFloat(),
-                (keyLocation[1] - rootLocation[1]).toFloat()
-            )
-            val char = getCharForId(id)?.firstOrNull()?.lowercaseChar()
-            if (char != null && keyView.width > 0 && keyView.height > 0) {
-                keyView.getLocationOnScreen(screenLoc)
-                keyBoundsMap[char] = Rect(
-                    screenLoc[0],
-                    screenLoc[1],
-                    screenLoc[0] + keyView.width,
-                    screenLoc[1] + keyView.height
-                )
-            }
-        }
-    }
-
-    private fun setupNumberRow(view: View) {
-        numberRowContainer = view.findViewById(R.id.number_row_container)
-        numberRowContainer?.visibility = if (prefNumberRow) View.VISIBLE else View.GONE
-
-        val numKeyIds = listOf(
-            R.id.num_row_1 to "1",
-            R.id.num_row_2 to "2",
-            R.id.num_row_3 to "3",
-            R.id.num_row_4 to "4",
-            R.id.num_row_5 to "5",
-            R.id.num_row_6 to "6",
-            R.id.num_row_7 to "7",
-            R.id.num_row_8 to "8",
-            R.id.num_row_9 to "9",
-            R.id.num_row_0 to "0"
-        )
-
-        for ((id, numStr) in numKeyIds) {
-            val keyView = view.findViewById<TextView>(id) ?: continue
-            keyView.setOnTouchListener { v, event ->
-                when (event.action) {
-                    MotionEvent.ACTION_DOWN -> {
-                        triggerVibration()
-                        playClickFeedback()
-                        showKeyPopup(keyView, numStr)
-                        v.isPressed = true
-                        true
-                    }
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                        hideKeyPopup()
-                        v.isPressed = false
-                        if (event.action == MotionEvent.ACTION_UP) {
-                            val ic = currentInputConnection
-                            ic?.beginBatchEdit()
-                            localEditCount++
-                            composingBuffer.setLength(0)
-                            ic?.commitText(numStr, 1)
-                            ic?.endBatchEdit()
-                        }
-                        true
-                    }
-                    else -> false
-                }
-            }
+            clipboardHistoryRoot.setPadding(clipboardHistoryRoot.paddingLeft, clipboardHistoryRoot.paddingTop, clipboardHistoryRoot.paddingRight, overlayBottomPx)
         }
     }
 
@@ -733,6 +720,7 @@ class StitchKeyboardService : InputMethodService() {
         if (::emojiRoot.isInitialized) emojiRoot.visibility = View.GONE
         if (::voiceRoot.isInitialized) voiceRoot.visibility = View.GONE
         if (::numericRoot.isInitialized) numericRoot.visibility = View.GONE
+        if (::cursorPadRoot.isInitialized) cursorPadRoot.visibility = View.GONE
         clipboardHistoryRoot.visibility = View.VISIBLE
         renderClipboardHistory()
     }
@@ -751,9 +739,9 @@ class StitchKeyboardService : InputMethodService() {
 
         val entries = clipboardHistoryManager.getEntries()
         val ctx = currentThemedContext ?: this
-        val textColor = getThemedColor(R.attr.stitchTextColor, Color.WHITE)
+        val palette = DynamicThemeResolver.resolve(this, currentTheme)
+        val textColor = palette.textColor
 
-        // Aplica cores do tema na barra de ações rápidas
         val actionButtons = listOf(
             clipboardHistoryRoot.findViewById<TextView>(R.id.btn_action_select_all),
             clipboardHistoryRoot.findViewById<TextView>(R.id.btn_action_copy),
@@ -781,49 +769,96 @@ class StitchKeyboardService : InputMethodService() {
                 gravity = Gravity.CENTER_VERTICAL
                 background = ContextCompat.getDrawable(this@StitchKeyboardService, R.drawable.bg_command_pill)
                 setPadding((12 * density).toInt(), (8 * density).toInt(), (8 * density).toInt(), (8 * density).toInt())
-                val lp = LinearLayout.LayoutParams(
+                layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply {
                     setMargins(0, (4 * density).toInt(), 0, (4 * density).toInt())
                 }
-                layoutParams = lp
                 isClickable = true
                 isFocusable = false
             }
 
-            val tvText = TextView(ctx).apply {
-                val trimmed = entry.text.trim()
-                text = if (trimmed.isEmpty()) "(Texto vazio)" else trimmed
-                maxLines = 2
-                ellipsize = android.text.TextUtils.TruncateAt.END
-                textSize = 14f
-                setTextColor(textColor)
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            }
-            itemLayout.addView(tvText)
-
-            itemLayout.setOnClickListener {
-                playClickFeedback()
-                triggerVibration()
-                val ic = currentInputConnection
-                if (ic != null) {
-                    ic.beginBatchEdit()
-                    localEditCount++
-                    ic.commitText(entry.text, 1)
-                    ic.endBatchEdit()
-                    composingBuffer.setLength(0)
-                    lastAutocorrection = null
-                    lastUndoneWord = null
-                    lastCommittedWord = entry.text
-                    justCommittedSpace = false
+            if (entry.isImage) {
+                val thumbSize = (46 * density).toInt()
+                val ivThumb = ImageView(ctx).apply {
+                    layoutParams = LinearLayout.LayoutParams(thumbSize, thumbSize).apply {
+                        rightMargin = (10 * density).toInt()
+                    }
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    clipToOutline = true
+                    outlineProvider = object : ViewOutlineProvider() {
+                        override fun getOutline(view: View, outline: Outline) {
+                            outline.setRoundRect(0, 0, view.width, view.height, 8f * density)
+                        }
+                    }
+                    val bmp = entry.imageFileName?.let { clipboardImageStore.loadThumbnail(it, 128) }
+                    if (bmp != null) {
+                        setImageBitmap(bmp)
+                    } else {
+                        setImageResource(R.drawable.ic_image_line)
+                        setColorFilter(textColor)
+                    }
                 }
-                lastConsumedClip = entry.text
-                try {
-                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                    cm?.setPrimaryClip(ClipData.newPlainText("text", entry.text))
-                } catch (_: Exception) {}
-                hideClipboardHistory()
+                itemLayout.addView(ivThumb)
+
+                val infoCol = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                val titleTv = TextView(ctx).apply {
+                    text = if (entry.isScreenshot) "Captura de tela" else "Imagem copiada"
+                    textSize = 14f
+                    typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+                    setTextColor(textColor)
+                }
+                val subTv = TextView(ctx).apply {
+                    val mimeShort = entry.mimeType?.substringAfter("/")?.uppercase() ?: "IMG"
+                    text = "Toque para colar ($mimeShort)"
+                    textSize = 11.5f
+                    setTextColor(palette.inactiveTextColor)
+                }
+                infoCol.addView(titleTv)
+                infoCol.addView(subTv)
+                itemLayout.addView(infoCol)
+
+                itemLayout.setOnClickListener {
+                    commitClipboardEntryImage(entry)
+                }
+            } else {
+                val tvText = TextView(ctx).apply {
+                    val trimmed = entry.text.trim()
+                    text = if (trimmed.isEmpty()) "(Texto vazio)" else trimmed
+                    maxLines = 2
+                    ellipsize = TextUtils.TruncateAt.END
+                    textSize = 14f
+                    setTextColor(textColor)
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                itemLayout.addView(tvText)
+
+                itemLayout.setOnClickListener {
+                    playClickFeedback()
+                    triggerVibration()
+                    val ic = currentInputConnection
+                    if (ic != null) {
+                        ic.beginBatchEdit()
+                        localEditCount++
+                        ic.commitText(entry.text, 1)
+                        ic.endBatchEdit()
+                        composingBuffer.setLength(0)
+                        lastAutocorrection = null
+                        lastUndoneWord = null
+                        lastCommittedWord = entry.text
+                        justCommittedSpace = false
+                    }
+                    lastConsumedClip = entry.text
+                    try {
+                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        cm?.setPrimaryClip(ClipData.newPlainText("text", entry.text))
+                    } catch (_: Exception) {}
+                    hideClipboardHistory()
+                }
             }
 
             // Pin / Unpin button
@@ -836,7 +871,7 @@ class StitchKeyboardService : InputMethodService() {
                 setColorFilter(textColor)
                 alpha = if (entry.isPinned) 1.0f else 0.35f
                 contentDescription = if (entry.isPinned) "Desafixar" else "Fixar"
-                val rippleValue = android.util.TypedValue()
+                val rippleValue = TypedValue()
                 if (ctx.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, rippleValue, true)) {
                     setBackgroundResource(rippleValue.resourceId)
                 }
@@ -859,7 +894,7 @@ class StitchKeyboardService : InputMethodService() {
                 setColorFilter(textColor)
                 alpha = 0.5f
                 contentDescription = "Excluir"
-                val rippleValue = android.util.TypedValue()
+                val rippleValue = TypedValue()
                 if (ctx.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, rippleValue, true)) {
                     setBackgroundResource(rippleValue.resourceId)
                 }
@@ -876,42 +911,6 @@ class StitchKeyboardService : InputMethodService() {
         }
     }
 
-    private var currentTheme = "Dark"
-    private var isSymbolMode = false
-
-    private val idMapLetters = mapOf(
-        R.id.key_q to "q", R.id.key_w to "w", R.id.key_e to "e", R.id.key_r to "r",
-        R.id.key_t to "t", R.id.key_y to "y", R.id.key_u to "u", R.id.key_i to "i",
-        R.id.key_o to "o", R.id.key_p to "p",
-        R.id.key_a to "a", R.id.key_s to "s", R.id.key_d to "d", R.id.key_f to "f",
-        R.id.key_g to "g", R.id.key_h to "h", R.id.key_j to "j", R.id.key_k to "k",
-        R.id.key_l to "l",
-        R.id.key_z to "z", R.id.key_x to "x", R.id.key_c to "c", R.id.key_v to "v",
-        R.id.key_b to "b", R.id.key_n to "n", R.id.key_m to "m", R.id.key_comma to ",", R.id.key_period to "."
-    )
-
-    private val idMapSymbols = mapOf(
-        R.id.key_q to "1", R.id.key_w to "2", R.id.key_e to "3", R.id.key_r to "4",
-        R.id.key_t to "5", R.id.key_y to "6", R.id.key_u to "7", R.id.key_i to "8",
-        R.id.key_o to "9", R.id.key_p to "0",
-        R.id.key_a to "@", R.id.key_s to "#", R.id.key_d to "$", R.id.key_f to "%",
-        R.id.key_g to "&", R.id.key_h to "-", R.id.key_j to "+", R.id.key_k to "(",
-        R.id.key_l to ")",
-        R.id.key_z to "/", R.id.key_x to "*", R.id.key_c to "\"", R.id.key_v to "'",
-        R.id.key_b to ":", R.id.key_n to ";", R.id.key_m to "!", R.id.key_comma to "?", R.id.key_period to "."
-    )
-
-    private val idMapExtendedSymbols = mapOf(
-        R.id.key_q to "~", R.id.key_w to "\\", R.id.key_e to "|", R.id.key_r to "^",
-        R.id.key_t to "=", R.id.key_y to "{", R.id.key_u to "}", R.id.key_i to "[",
-        R.id.key_o to "]", R.id.key_p to "°",
-        R.id.key_a to "<", R.id.key_s to ">", R.id.key_d to "_", R.id.key_f to "€",
-        R.id.key_g to "£", R.id.key_h to "¥", R.id.key_j to "•", R.id.key_k to "©",
-        R.id.key_l to "®",
-        R.id.key_z to "«", R.id.key_x to "»", R.id.key_c to "§", R.id.key_v to "`",
-        R.id.key_b to "~", R.id.key_n to "™", R.id.key_m to "¿", R.id.key_comma to ",", R.id.key_period to "."
-    )
-
     override fun onUpdateSelection(
         oldSelStart: Int, oldSelEnd: Int,
         newSelStart: Int, newSelEnd: Int,
@@ -924,6 +923,7 @@ class StitchKeyboardService : InputMethodService() {
         }
         if (newSelStart != oldSelStart || newSelEnd != oldSelEnd) {
             composingBuffer.setLength(0)
+            updateTrieNextMask()
             if (newSelStart == newSelEnd) {
                 val ic = currentInputConnection
                 if (ic != null) {
@@ -944,7 +944,7 @@ class StitchKeyboardService : InputMethodService() {
 
     private fun isWordChar(c: Char): Boolean {
         return c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' ||
-                c in "áéíóúãõâêîôûçÁÉÍÓÚÃÕÂÊÎÔÛÇ"
+            c in "áéíóúãõâêîôûçÁÉÍÓÚÃÕÂÊÎÔÛÇ"
     }
 
     private fun syncComposingBufferFromIme() {
@@ -974,9 +974,9 @@ class StitchKeyboardService : InputMethodService() {
         val inputType = info.inputType
         val variation = inputType and EditorInfo.TYPE_MASK_VARIATION
         return variation == EditorInfo.TYPE_TEXT_VARIATION_PASSWORD ||
-                variation == EditorInfo.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
-                variation == EditorInfo.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
-                (inputType and EditorInfo.TYPE_MASK_CLASS) == EditorInfo.TYPE_CLASS_NUMBER
+            variation == EditorInfo.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+            variation == EditorInfo.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
+            (inputType and EditorInfo.TYPE_MASK_CLASS) == EditorInfo.TYPE_CLASS_NUMBER
     }
 
     private fun isPrivateOrPassword(info: EditorInfo?): Boolean {
@@ -989,34 +989,21 @@ class StitchKeyboardService : InputMethodService() {
         if (info == null) return false
         val inputClass = info.inputType and EditorInfo.TYPE_MASK_CLASS
         return inputClass == EditorInfo.TYPE_CLASS_NUMBER ||
-               inputClass == EditorInfo.TYPE_CLASS_PHONE ||
-               inputClass == EditorInfo.TYPE_CLASS_DATETIME
+            inputClass == EditorInfo.TYPE_CLASS_PHONE ||
+            inputClass == EditorInfo.TYPE_CLASS_DATETIME
     }
 
     private fun isEmailField(info: EditorInfo?): Boolean {
         if (info == null) return false
         val variation = info.inputType and EditorInfo.TYPE_MASK_VARIATION
         return variation == EditorInfo.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
-                variation == EditorInfo.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
+            variation == EditorInfo.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
     }
 
     private fun isUriField(info: EditorInfo?): Boolean {
         if (info == null) return false
         val variation = info.inputType and EditorInfo.TYPE_MASK_VARIATION
         return variation == EditorInfo.TYPE_TEXT_VARIATION_URI
-    }
-
-    private fun getCharForId(id: Int): String? {
-        if (isSymbolMode) {
-            return if (isExtendedSymbolMode) idMapExtendedSymbols[id] else idMapSymbols[id]
-        }
-        if (id == R.id.key_comma) {
-            val editorInfo = currentInputEditorInfo
-            if (isEmailField(editorInfo)) return "@"
-            if (isUriField(editorInfo)) return "/"
-            return ","
-        }
-        return idMapLetters[id]
     }
 
     private fun shouldAutocorrect(info: EditorInfo?): Boolean {
@@ -1026,8 +1013,8 @@ class StitchKeyboardService : InputMethodService() {
         val inputType = info.inputType
         val variation = inputType and EditorInfo.TYPE_MASK_VARIATION
         val isEmailOrUrl = variation == EditorInfo.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
-                variation == EditorInfo.TYPE_TEXT_VARIATION_URI ||
-                variation == EditorInfo.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
+            variation == EditorInfo.TYPE_TEXT_VARIATION_URI ||
+            variation == EditorInfo.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
         return !isEmailOrUrl
     }
 
@@ -1040,7 +1027,8 @@ class StitchKeyboardService : InputMethodService() {
         val variation = inputType and EditorInfo.TYPE_MASK_VARIATION
         if (variation == EditorInfo.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
             variation == EditorInfo.TYPE_TEXT_VARIATION_URI ||
-            variation == EditorInfo.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS) {
+            variation == EditorInfo.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
+        ) {
             return false
         }
         return true
@@ -1051,22 +1039,21 @@ class StitchKeyboardService : InputMethodService() {
     }
 
     private fun updateEnterKeyAction(info: EditorInfo?) {
-        val iconView = enterIcon ?: (if (::keyboardRoot.isInitialized) keyboardRoot.findViewById<ImageView>(R.id.key_enter_icon) else null)
-        val numIconView = if (::numericRoot.isInitialized) numericRoot.findViewById<ImageView>(R.id.num_enter_icon) else null
-        val iconRes = if (info == null) {
-            R.drawable.ic_enter_line
+        val action = if (info == null) {
+            EditorInfo.IME_ACTION_NONE
         } else {
-            val imeOptions = info.imeOptions
-            val action = imeOptions and EditorInfo.IME_MASK_ACTION
-            when (action) {
-                EditorInfo.IME_ACTION_SEARCH -> R.drawable.ic_search_line
-                EditorInfo.IME_ACTION_SEND -> R.drawable.ic_send_line
-                EditorInfo.IME_ACTION_GO, EditorInfo.IME_ACTION_NEXT -> R.drawable.ic_next_line
-                EditorInfo.IME_ACTION_DONE -> R.drawable.ic_done_line
-                else -> R.drawable.ic_enter_line
-            }
+            info.imeOptions and EditorInfo.IME_MASK_ACTION
         }
-        iconView?.setImageResource(iconRes)
+        tesseraKeyPlane?.enterActionType = action
+
+        val numIconView = if (::numericRoot.isInitialized) numericRoot.findViewById<ImageView>(R.id.num_enter_icon) else null
+        val iconRes = when (action) {
+            EditorInfo.IME_ACTION_SEARCH -> R.drawable.ic_search_line
+            EditorInfo.IME_ACTION_SEND -> R.drawable.ic_send_line
+            EditorInfo.IME_ACTION_GO, EditorInfo.IME_ACTION_NEXT -> R.drawable.ic_next_line
+            EditorInfo.IME_ACTION_DONE -> R.drawable.ic_done_line
+            else -> R.drawable.ic_enter_line
+        }
         numIconView?.setImageResource(iconRes)
     }
 
@@ -1100,7 +1087,6 @@ class StitchKeyboardService : InputMethodService() {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return
 
-        // Verifica flag de dado sensível do Android 13+ (ex: senhas copiadas de gerenciadores)
         try {
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             val desc = clipboard?.primaryClipDescription
@@ -1126,7 +1112,6 @@ class StitchKeyboardService : InputMethodService() {
                 val desc = clipboard.primaryClipDescription
                 val clipTimestamp = desc?.timestamp ?: 0L
                 val now = System.currentTimeMillis()
-                // Sugere apenas se copiado recentemente (até 5 minutos se houver timestamp confiável)
                 if (clipTimestamp > 0L && (now - clipTimestamp) > 300_000L) {
                     return null
                 }
@@ -1143,12 +1128,69 @@ class StitchKeyboardService : InputMethodService() {
         }
     }
 
+    private data class ClipboardUriCandidate(
+        val uri: Uri,
+        val mimeType: String,
+        val isScreenshot: Boolean,
+        val sourceKey: String
+    )
+
+    private fun findClipboardImageCandidate(): ClipboardUriCandidate? {
+        return try {
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            if (clipboard != null && clipboard.hasPrimaryClip()) {
+                val desc = clipboard.primaryClipDescription
+                val clipTimestamp = desc?.timestamp ?: 0L
+                val now = System.currentTimeMillis()
+                if (clipTimestamp > 0L && (now - clipTimestamp) > 300_000L) {
+                    return null
+                }
+                val clip = clipboard.primaryClip ?: return null
+                for (itemIdx in 0 until clip.itemCount) {
+                    val item = clip.getItemAt(itemIdx)
+                    val uri = item?.uri ?: continue
+                    var mimeType: String? = null
+                    if (desc != null) {
+                        for (i in 0 until desc.mimeTypeCount) {
+                            val t = desc.getMimeType(i)
+                            if (t.startsWith("image/")) {
+                                mimeType = t
+                                break
+                            }
+                        }
+                    }
+                    if (mimeType == null) {
+                        val resolved = contentResolver.getType(uri)
+                        if (resolved?.startsWith("image/") == true) {
+                            mimeType = resolved
+                        }
+                    }
+                    if (mimeType != null) {
+                        val uriStr = uri.toString()
+                        val isShot = uriStr.contains("screenshot", ignoreCase = true) ||
+                            uriStr.contains("captura", ignoreCase = true) ||
+                            uriStr.contains("print", ignoreCase = true)
+                        return ClipboardUriCandidate(
+                            uri = uri,
+                            mimeType = mimeType,
+                            isScreenshot = isShot,
+                            sourceKey = "cb:$uriStr"
+                        )
+                    }
+                }
+            }
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun performCopy() {
         val ic = currentInputConnection ?: return
         val selected = ic.getSelectedText(0)?.toString()
         ic.performContextMenuAction(android.R.id.copy)
         playClickFeedback()
-        triggerVibration()
+        triggerVibration(isSpecial = true)
         if (!selected.isNullOrBlank()) {
             val editorInfo = currentInputEditorInfo
             if (!isIncognitoActive && (editorInfo == null || !isPrivateOrPassword(editorInfo))) {
@@ -1174,7 +1216,7 @@ class StitchKeyboardService : InputMethodService() {
         val selected = ic.getSelectedText(0)?.toString()
         ic.performContextMenuAction(android.R.id.cut)
         playClickFeedback()
-        triggerVibration()
+        triggerVibration(isSpecial = true)
         composingBuffer.setLength(0)
         lastAutocorrection = null
         lastUndoneWord = null
@@ -1231,145 +1273,25 @@ class StitchKeyboardService : InputMethodService() {
         val ic = currentInputConnection ?: return
         ic.performContextMenuAction(android.R.id.selectAll)
         playClickFeedback()
-        triggerVibration()
-    }
-
-    private fun getClipboardImage(): ClipboardImage? {
-        return try {
-            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-            if (clipboard != null && clipboard.hasPrimaryClip()) {
-                val desc = clipboard.primaryClipDescription
-                val clipTimestamp = desc?.timestamp ?: 0L
-                val now = System.currentTimeMillis()
-                // Ignora imagens copiadas há mais de 120 segundos
-                if (clipTimestamp > 0L && (now - clipTimestamp) > 120_000L) {
-                    return null
-                }
-                val clip = clipboard.primaryClip
-                if (clip != null && clip.itemCount > 0) {
-                    val item = clip.getItemAt(0)
-                    val uri = item?.uri
-                    if (uri != null && uri != lastConsumedImageUri) {
-                        var mimeType: String? = null
-                        if (desc != null) {
-                            for (i in 0 until desc.mimeTypeCount) {
-                                val t = desc.getMimeType(i)
-                                if (t.startsWith("image/")) {
-                                    mimeType = t
-                                    break
-                                }
-                            }
-                        }
-                        if (mimeType == null) {
-                            val resolvedType = contentResolver.getType(uri)
-                            if (resolvedType?.startsWith("image/") == true) {
-                                mimeType = resolvedType
-                            }
-                        }
-                        if (mimeType != null) {
-                            return ClipboardImage(uri, mimeType)
-                        }
-                    }
-                }
-            }
-            null
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun getRecentScreenshotImage(): ClipboardImage? {
-        val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            Manifest.permission.READ_MEDIA_IMAGES
-        } else {
-            Manifest.permission.READ_EXTERNAL_STORAGE
-        }
-        if (ContextCompat.checkSelfPermission(this, permission) != PackageManager.PERMISSION_GRANTED) {
-            return null
-        }
-
-        val cutoffSeconds = (System.currentTimeMillis() / 1000L) - 180L // últimos 3 minutos
-        val uri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-
-        val projection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            arrayOf(
-                MediaStore.Images.Media._ID,
-                MediaStore.Images.Media.MIME_TYPE,
-                MediaStore.Images.Media.DATE_ADDED,
-                MediaStore.Images.Media.DISPLAY_NAME,
-                MediaStore.Images.Media.RELATIVE_PATH
-            )
-        } else {
-            arrayOf(
-                MediaStore.Images.Media._ID,
-                MediaStore.Images.Media.MIME_TYPE,
-                MediaStore.Images.Media.DATE_ADDED,
-                MediaStore.Images.Media.DATA
-            )
-        }
-
-        val selection = "${MediaStore.Images.Media.DATE_ADDED} >= ?"
-        val selectionArgs = arrayOf(cutoffSeconds.toString())
-        val sortOrder = "${MediaStore.Images.Media.DATE_ADDED} DESC"
-
-        try {
-            contentResolver.query(uri, projection, selection, selectionArgs, sortOrder)?.use { cursor ->
-                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
-                val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.MIME_TYPE)
-                val nameCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    cursor.getColumnIndex(MediaStore.Images.Media.DISPLAY_NAME)
-                } else -1
-                val pathCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    cursor.getColumnIndex(MediaStore.Images.Media.RELATIVE_PATH)
-                } else {
-                    cursor.getColumnIndex(MediaStore.Images.Media.DATA)
-                }
-
-                while (cursor.moveToNext()) {
-                    val id = cursor.getLong(idCol)
-                    val mime = cursor.getString(mimeCol) ?: "image/png"
-                    val name = if (nameCol >= 0) cursor.getString(nameCol) ?: "" else ""
-                    val path = if (pathCol >= 0) cursor.getString(pathCol) ?: "" else ""
-
-                    val isScreenshot = path.contains("screenshot", ignoreCase = true) ||
-                                      path.contains("captura", ignoreCase = true) ||
-                                      path.contains("print", ignoreCase = true) ||
-                                      name.contains("screenshot", ignoreCase = true) ||
-                                      name.contains("captura", ignoreCase = true) ||
-                                      name.contains("print", ignoreCase = true)
-
-                    if (isScreenshot) {
-                        val contentUri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
-                        if (contentUri != lastConsumedImageUri) {
-                            return ClipboardImage(contentUri, mime, isScreenshot = true)
-                        }
-                    }
-                }
-            }
-        } catch (_: Exception) {
-            // Silencioso se houver restrição
-        }
-        return null
+        triggerVibration(isSpecial = true)
     }
 
     private fun registerScreenshotObserver() {
         if (screenshotObserver != null) return
-        val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            Manifest.permission.READ_MEDIA_IMAGES
-        } else {
-            Manifest.permission.READ_EXTERNAL_STORAGE
-        }
-        if (ContextCompat.checkSelfPermission(this, permission) != PackageManager.PERMISSION_GRANTED) {
-            return
-        }
+        if (!clipboardImageStore.hasImageMediaPermission()) return
         try {
             screenshotObserver = object : ContentObserver(mainHandler) {
                 override fun onChange(selfChange: Boolean, uri: Uri?) {
                     super.onChange(selfChange, uri)
-                    if (prefSuggestScreenshots && isInputViewShown) {
+                    if (prefSuggestScreenshots && isInputViewShown && !isIncognitoActive) {
                         mainHandler.postDelayed({
-                            checkAndShowClipboardSuggestions()
-                        }, 500L)
+                            if (isInputViewShown) checkAndShowClipboardSuggestions()
+                        }, 350L)
+                        mainHandler.postDelayed({
+                            if (isInputViewShown && lastClipboardImage == null) {
+                                checkAndShowClipboardSuggestions()
+                            }
+                        }, 1300L)
                     }
                 }
             }
@@ -1390,59 +1312,93 @@ class StitchKeyboardService : InputMethodService() {
         }
     }
 
-    private fun commitClipboardImage(image: ClipboardImage) {
+    private fun commitClipboardImage(image: CachedClipboardImage) {
+        commitUriImage(
+            contentUri = image.contentUri,
+            mimeType = image.mimeType,
+            isScreenshot = image.isScreenshot,
+            sourceKey = image.sourceKey
+        )
+    }
+
+    private fun commitClipboardEntryImage(entry: ClipboardEntry) {
+        val fileName = entry.imageFileName ?: return
+        val uri = clipboardImageStore.getContentUri(fileName)
+        if (uri == null) {
+            Toast.makeText(this, "Imagem não está mais disponível no cache", Toast.LENGTH_SHORT).show()
+            return
+        }
+        commitUriImage(
+            contentUri = uri,
+            mimeType = entry.mimeType ?: "image/png",
+            isScreenshot = entry.isScreenshot,
+            sourceKey = entry.sourceKey ?: fileName
+        )
+    }
+
+    private fun commitUriImage(
+        contentUri: Uri,
+        mimeType: String,
+        isScreenshot: Boolean,
+        sourceKey: String
+    ) {
         val ic = currentInputConnection ?: return
         val info = currentInputEditorInfo ?: return
 
         val supportedMimes = EditorInfoCompat.getContentMimeTypes(info)
-        var isSupported = false
-        for (mime in supportedMimes) {
-            if (ClipDescription.compareMimeTypes(image.mimeType, mime)) {
-                isSupported = true
-                break
-            }
-        }
-
-        if (!isSupported) {
-            Toast.makeText(this, "Este aplicativo não aceita colar fotos diretamente", Toast.LENGTH_SHORT).show()
+        if (supportedMimes.isEmpty()) {
+            Toast.makeText(this, "Este campo aceita apenas texto", Toast.LENGTH_SHORT).show()
             hideClipboardPill()
-            lastConsumedImageUri = image.uri
+            lastConsumedImageKey = sourceKey
             lastClipboardImage = null
             return
         }
 
-        val label = if (image.isScreenshot) "Captura de tela" else "Clipboard Image"
-        val description = ClipDescription(label, arrayOf(image.mimeType))
-        val contentInfo = InputContentInfoCompat(
-            image.uri,
-            description,
-            null
-        )
-
-        var flags = 0
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1) {
-            flags = flags or InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION
+        var matchedMime: String? = null
+        for (mime in supportedMimes) {
+            if (ClipDescription.compareMimeTypes(mimeType, mime)) {
+                matchedMime = mimeType
+                break
+            }
+        }
+        if (matchedMime == null) {
+            // Try wildcard or fallback image type accepted by target app
+            val fallbackImageMime = supportedMimes.firstOrNull { it.startsWith("image/") }
+            if (fallbackImageMime == null) {
+                Toast.makeText(this, "Este aplicativo não aceita colar imagens aqui", Toast.LENGTH_SHORT).show()
+                hideClipboardPill()
+                lastConsumedImageKey = sourceKey
+                lastClipboardImage = null
+                return
+            }
+            matchedMime = mimeType
         }
 
+        val label = if (isScreenshot) "Captura de tela" else "Imagem copiada"
+        val description = ClipDescription(label, arrayOf(matchedMime))
+        val contentInfo = InputContentInfoCompat(contentUri, description, null)
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1) {
+            InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION
+        } else 0
+
         try {
-            val committed = InputConnectionCompat.commitContent(
-                ic,
-                info,
-                contentInfo,
-                flags,
-                null
-            )
+            try {
+                grantUriPermission(info.packageName, contentUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: Exception) {}
+
+            val committed = InputConnectionCompat.commitContent(ic, info, contentInfo, flags, null)
             if (committed) {
                 triggerVibration()
                 playClickFeedback()
-                lastConsumedImageUri = image.uri
+                lastConsumedImageKey = sourceKey
                 lastClipboardImage = null
                 hideClipboardPill()
+                hideClipboardHistory()
             } else {
-                Toast.makeText(this, "Não foi possível inserir a imagem", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Este aplicativo recusou a imagem", Toast.LENGTH_SHORT).show()
             }
-        } catch (e: Exception) {
-            Toast.makeText(this, "Erro ao colar foto", Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) {
+            Toast.makeText(this, "Não foi possível colar a imagem", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -1453,59 +1409,133 @@ class StitchKeyboardService : InputMethodService() {
             return
         }
 
-        // Sincroniza qualquer item do sistema com o histórico antes de sugerir
-        syncSystemClipboardToHistory()
+        clipboardCheckJob?.cancel()
+        clipboardCheckJob = scope.launch(Dispatchers.Main) {
+            val textCandidate = getClipboardSuggestionText()
+            val clipImageCandidate = findClipboardImageCandidate()
 
-        lastClipboardText = getClipboardSuggestionText()
-        lastClipboardImage = getClipboardImage() ?: if (prefSuggestScreenshots) getRecentScreenshotImage() else null
+            val cachedImageResult: Pair<CachedClipboardImage, android.graphics.Bitmap?>? = withContext(Dispatchers.IO) {
+                syncSystemClipboardToHistory()
 
-        val hasText = !lastClipboardText.isNullOrBlank() && lastClipboardText != lastConsumedClip
-        val hasImage = lastClipboardImage != null && lastClipboardImage?.uri != lastConsumedImageUri
+                val rawCandidate: ClipboardUriCandidate? = clipImageCandidate ?: run {
+                    if (!prefSuggestScreenshots) return@run null
+                    val cutoff = (System.currentTimeMillis() / 1000L) - 180L
+                    val shot = clipboardImageStore.findRecentScreenshot(cutoff) ?: return@run null
+                    ClipboardUriCandidate(
+                        uri = shot.uri,
+                        mimeType = shot.mimeType,
+                        isScreenshot = true,
+                        sourceKey = shot.sourceKey
+                    )
+                }
 
-        if (!hasText && !hasImage) {
-            hideClipboardPill()
-            return
-        }
+                if (rawCandidate == null) return@withContext null
+                if (rawCandidate.sourceKey == lastConsumedImageKey || rawCandidate.sourceKey == dismissedScreenshotKey) {
+                    return@withContext null
+                }
 
-        val container = clipboardContainer ?: return
+                // Reuse existing entry if already cached, otherwise ingest via FileProvider
+                val existingEntry = clipboardHistoryManager.getEntries()
+                    .firstOrNull { it.isImage && it.sourceKey == rawCandidate.sourceKey }
+                val cached = if (existingEntry?.imageFileName != null) {
+                    val uri = clipboardImageStore.getContentUri(existingEntry.imageFileName)
+                    if (uri != null) {
+                        CachedClipboardImage(
+                            fileName = existingEntry.imageFileName,
+                            contentUri = uri,
+                            mimeType = existingEntry.mimeType ?: rawCandidate.mimeType,
+                            isScreenshot = existingEntry.isScreenshot,
+                            sourceKey = rawCandidate.sourceKey,
+                            timestamp = existingEntry.timestamp
+                        )
+                    } else null
+                } else {
+                    val ingested = clipboardImageStore.ingestFromUri(
+                        sourceUri = rawCandidate.uri,
+                        mimeType = rawCandidate.mimeType,
+                        isScreenshot = rawCandidate.isScreenshot,
+                        sourceKey = rawCandidate.sourceKey
+                    )
+                    if (ingested != null) {
+                        clipboardHistoryManager.addImageEntry(
+                            fileName = ingested.fileName,
+                            mimeType = ingested.mimeType,
+                            isScreenshot = ingested.isScreenshot,
+                            sourceKey = ingested.sourceKey
+                        )
+                    }
+                    ingested
+                } ?: return@withContext null
 
-        if (hasText) {
-            val clipText = lastClipboardText!!
-            val display = if (isPrivateOrPassword(editorInfo)) {
-                "Colar"
-            } else {
-                val singleLine = clipText.replace("\n", " ").replace("\r", "").trim()
-                val trimmed = if (singleLine.length > 20) singleLine.take(18) + "…" else singleLine
-                "Colar: $trimmed"
+                val thumb = clipboardImageStore.loadThumbnail(cached.fileName, 96)
+                Pair(cached, thumb)
             }
-            clipboardTextLabel?.text = display
-            clipboardTextPill?.visibility = View.VISIBLE
-        } else {
-            clipboardTextPill?.visibility = View.GONE
-        }
 
-        if (hasImage) {
-            val img = lastClipboardImage!!
-            clipboardImageLabel?.text = if (img.isScreenshot) "Colar print" else "Colar foto"
-            clipboardImagePill?.visibility = View.VISIBLE
-        } else {
-            clipboardImagePill?.visibility = View.GONE
-        }
+            if (!isInputViewShown || composingBuffer.isNotEmpty() || inlineAutofillManager.hasSuggestions()) {
+                return@launch
+            }
 
-        container.alpha = 1f
-        container.visibility = View.VISIBLE
-        suggestionContainer?.visibility = View.GONE
-        topCommandsBar?.visibility = View.GONE
-        dragPill?.alpha = 0f
-        dragPill?.visibility = View.GONE
+            lastClipboardText = textCandidate
+            lastClipboardImage = cachedImageResult?.first
 
-        clipboardDismissRunnable?.let { mainHandler.removeCallbacks(it) }
-        clipboardDismissRunnable = Runnable {
-            hideClipboardPill()
-            lastClipboardText = null
-            lastClipboardImage = null
+            val hasText = !lastClipboardText.isNullOrBlank() && lastClipboardText != lastConsumedClip
+            val hasImage = lastClipboardImage != null && lastClipboardImage?.sourceKey != lastConsumedImageKey
+
+            if (!hasText && !hasImage) {
+                hideClipboardPill()
+                return@launch
+            }
+
+            val container = clipboardContainer ?: return@launch
+
+            if (hasText) {
+                val clipText = lastClipboardText!!
+                val display = if (isPrivateOrPassword(editorInfo)) {
+                    "Colar"
+                } else {
+                    val singleLine = clipText.replace("\n", " ").replace("\r", "").trim()
+                    val trimmed = if (singleLine.length > 20) singleLine.take(18) + "…" else singleLine
+                    "Colar: $trimmed"
+                }
+                clipboardTextLabel?.text = display
+                clipboardTextPill?.visibility = View.VISIBLE
+            } else {
+                clipboardTextPill?.visibility = View.GONE
+            }
+
+            if (hasImage) {
+                val img = lastClipboardImage!!
+                val thumb = cachedImageResult?.second
+                if (thumb != null && clipboardImageThumb != null) {
+                    clipboardImageThumb?.setImageBitmap(thumb)
+                    clipboardImageThumb?.visibility = View.VISIBLE
+                    clipboardImageIcon?.visibility = View.GONE
+                } else {
+                    clipboardImageThumb?.visibility = View.GONE
+                    clipboardImageIcon?.visibility = View.VISIBLE
+                }
+                clipboardImageLabel?.text = if (img.isScreenshot) "Colar print" else "Colar foto"
+                clipboardImagePill?.visibility = View.VISIBLE
+            } else {
+                clipboardImagePill?.visibility = View.GONE
+            }
+
+            container.alpha = 1f
+            container.visibility = View.VISIBLE
+            suggestionContainer?.visibility = View.GONE
+            topCommandsBar?.visibility = View.GONE
+            inlineAutofillContainer?.visibility = View.GONE
+            dragPill?.alpha = 0f
+            dragPill?.visibility = View.GONE
+
+            clipboardDismissRunnable?.let { mainHandler.removeCallbacks(it) }
+            clipboardDismissRunnable = Runnable {
+                hideClipboardPill()
+                lastClipboardText = null
+                lastClipboardImage = null
+            }
+            mainHandler.postDelayed(clipboardDismissRunnable!!, 15_000L)
         }
-        mainHandler.postDelayed(clipboardDismissRunnable!!, 7000L)
     }
 
     private fun hideClipboardPill() {
@@ -1519,8 +1549,8 @@ class StitchKeyboardService : InputMethodService() {
         clipboardTextPill?.visibility = View.GONE
         clipboardImagePill?.visibility = View.GONE
         val hasSuggestions = (suggestion1?.text?.isNotEmpty() == true) ||
-                (suggestion2?.text?.isNotEmpty() == true) ||
-                (suggestion3?.text?.isNotEmpty() == true)
+            (suggestion2?.text?.isNotEmpty() == true) ||
+            (suggestion3?.text?.isNotEmpty() == true)
         if (isIncognitoActive) {
             dragPill?.visibility = View.GONE
             dragPill?.alpha = 0f
@@ -1564,7 +1594,6 @@ class StitchKeyboardService : InputMethodService() {
             return
         }
 
-        // Só monitora automaticamente tags explícitas (@corrigir, @versiculo, @ia) quando não há palavra sendo composta
         if (word.isEmpty() && composingBuffer.isEmpty()) {
             scheduleParticipativeAiWatcher()
         } else {
@@ -1615,27 +1644,25 @@ class StitchKeyboardService : InputMethodService() {
         val matchingSnippets = snippetManager.findMatchingSnippets(word)
         if (matchingSnippets.isNotEmpty()) {
             predictionJob?.cancel()
-            val exactMatch = matchingSnippets.find {
-                it.first.equals(word, ignoreCase = true)
-            }
+            val exactMatch = matchingSnippets.find { it.first.equals(word, ignoreCase = true) }
 
             if (exactMatch != null) {
                 configureAiBannerLayout(false)
                 updateSuggestionView(suggestion1, exactMatch.first)
                 updateSuggestionView(suggestion2, exactMatch.second)
                 val extraMatch = matchingSnippets.find { it.first != exactMatch.first }
-                updateSuggestionView(suggestion3, extraMatch?.first ?: "📋 Snippet")
+                updateSuggestionView(suggestion3, extraMatch?.first ?: "📋 Atalho")
             } else if (matchingSnippets.size == 1) {
                 configureAiBannerLayout(false)
                 val single = matchingSnippets[0]
                 updateSuggestionView(suggestion1, single.first)
                 updateSuggestionView(suggestion2, single.second)
-                updateSuggestionView(suggestion3, "📋 Snippet")
+                updateSuggestionView(suggestion3, "📋 Atalho")
             } else {
                 configureAiBannerLayout(false)
                 updateSuggestionView(suggestion1, matchingSnippets[0].first)
                 updateSuggestionView(suggestion2, matchingSnippets.getOrNull(1)?.first ?: matchingSnippets[0].second)
-                updateSuggestionView(suggestion3, matchingSnippets.getOrNull(2)?.first ?: "📋 Snippet")
+                updateSuggestionView(suggestion3, matchingSnippets.getOrNull(2)?.first ?: "📋 Atalho")
             }
             if (isIncognitoActive) {
                 dragPill?.alpha = 0f
@@ -1689,8 +1716,6 @@ class StitchKeyboardService : InputMethodService() {
         }
     }
 
-    private var isAiBannerLayoutActive = false
-
     private fun configureAiBannerLayout(isAiMode: Boolean) {
         if (isAiBannerLayoutActive == isAiMode) return
         isAiBannerLayoutActive = isAiMode
@@ -1708,7 +1733,7 @@ class StitchKeyboardService : InputMethodService() {
                 lp.height = LinearLayout.LayoutParams.WRAP_CONTENT
                 tv.layoutParams = lp
                 tv.maxLines = 2
-                tv.ellipsize = android.text.TextUtils.TruncateAt.END
+                tv.ellipsize = TextUtils.TruncateAt.END
                 tv.textSize = 13.5f
                 val padH = (12 * density).toInt()
                 val padV = (5 * density).toInt()
@@ -1737,7 +1762,7 @@ class StitchKeyboardService : InputMethodService() {
                     lp.height = LinearLayout.LayoutParams.WRAP_CONTENT
                     it.layoutParams = lp
                     it.maxLines = 1
-                    it.ellipsize = android.text.TextUtils.TruncateAt.END
+                    it.ellipsize = TextUtils.TruncateAt.END
                     it.textSize = 15f
                     it.setPadding(padH, padV, padH, padV)
                 }
@@ -1747,7 +1772,7 @@ class StitchKeyboardService : InputMethodService() {
 
     private fun scheduleParticipativeAiWatcher() {
         aiWatcherJob?.cancel()
-        val sp = getSharedPreferences("StitchPrefs", android.content.Context.MODE_PRIVATE)
+        val sp = getSharedPreferences("StitchPrefs", Context.MODE_PRIVATE)
         val isAiActive = sp.getBoolean("PREF_AI_PARTICIPATIVE", prefAiParticipative)
         prefAiParticipative = isAiActive
 
@@ -1758,8 +1783,6 @@ class StitchKeyboardService : InputMethodService() {
         val textBefore = ic.getTextBeforeCursor(1000, 0)?.toString() ?: ""
         val textAfter = ic.getTextAfterCursor(1000, 0)?.toString() ?: ""
 
-        // Modo automático apenas para tags explícitas (@corrigir, @versiculo, @ia);
-        // revisão sem tags é acionada sob demanda pelo ícone da varinha na barra de ação.
         val trigger = ParticipativeAiEngine.parseTrigger(
             textBefore = textBefore,
             textAfter = textAfter,
@@ -1784,7 +1807,6 @@ class StitchKeyboardService : InputMethodService() {
             val checkAfter = currentInputConnection?.getTextAfterCursor(1000, 0)?.toString() ?: ""
             val checkCombined = checkBefore + checkAfter
 
-            // Se o texto original mudou substancialmente antes do debounce concluir, aborta
             if (trigger.targetSpanText.isNotEmpty() && !checkCombined.contains(trigger.targetSpanText)) {
                 return@launch
             }
@@ -1812,7 +1834,6 @@ class StitchKeyboardService : InputMethodService() {
                 return@launch
             }
 
-            // Exibe indicador visual de carregamento apenas para comandos explícitos (@tags)
             val loadingLabel = when (trigger.mode) {
                 AiIntentMode.BIBLE_VERSE_LOOKUP -> "📖 Buscando versículo..."
                 AiIntentMode.GRAMMAR_CORRECTION -> "🪄 Analisando frase..."
@@ -1841,15 +1862,10 @@ class StitchKeyboardService : InputMethodService() {
             if (!isAiBannerLayoutActive) return@launch
 
             if (result != null) {
-                // Se o usuário estiver compondo letras de uma palavra no teclado, NÃO sequestra a barra
-                if (composingBuffer.isNotEmpty()) {
-                    return@launch
-                }
-
+                if (composingBuffer.isNotEmpty()) return@launch
                 val nowBefore = currentInputConnection?.getTextBeforeCursor(1000, 0)?.toString() ?: ""
                 val nowAfter = currentInputConnection?.getTextAfterCursor(1000, 0)?.toString() ?: ""
                 val nowCombined = nowBefore + nowAfter
-
                 if (result.targetSpanText.isNotEmpty() && !nowCombined.contains(result.targetSpanText)) {
                     return@launch
                 }
@@ -1885,14 +1901,14 @@ class StitchKeyboardService : InputMethodService() {
 
     private fun triggerAiWandAction() {
         playClickFeedback()
-        triggerVibration()
+        triggerVibration(isSpecial = true)
 
-        val sp = getSharedPreferences("StitchPrefs", android.content.Context.MODE_PRIVATE)
+        val sp = getSharedPreferences("StitchPrefs", Context.MODE_PRIVATE)
         prefAiParticipative = sp.getBoolean("PREF_AI_PARTICIPATIVE", prefAiParticipative)
         if (!prefAiParticipative) {
             try {
-                val intent = android.content.Intent(this, com.example.activity.MainActivity::class.java)
-                intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                val intent = Intent(this, MainActivity::class.java)
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 startActivity(intent)
             } catch (_: Exception) {}
             return
@@ -2045,10 +2061,10 @@ class StitchKeyboardService : InputMethodService() {
             if (tv.visibility != View.VISIBLE) tv.visibility = View.VISIBLE
             if (tv == suggestion2) {
                 val isAutocorrectGlow = text.startsWith("=") || text.startsWith("↩") ||
-                        text.startsWith("✨") || text.startsWith("📖") || text.startsWith("⚡") ||
-                        text.startsWith("⚠️") || text.startsWith("⚙️") ||
-                        text.startsWith("🪄") || text.startsWith("✓") ||
-                        (composingBuffer.isNotEmpty() && predictionEngine.getTopAutocorrect(composingBuffer.toString()) != null)
+                    text.startsWith("✨") || text.startsWith("📖") || text.startsWith("⚡") ||
+                    text.startsWith("⚠️") || text.startsWith("⚙️") ||
+                    text.startsWith("🪄") || text.startsWith("✓") ||
+                    (composingBuffer.isNotEmpty() && predictionEngine.getTopAutocorrect(composingBuffer.toString()) != null)
                 if (isAutocorrectGlow) {
                     tv.setBackgroundResource(R.drawable.bg_autocorrect_glow_pill)
                 } else {
@@ -2092,11 +2108,16 @@ class StitchKeyboardService : InputMethodService() {
 
         keyAiWandTop?.visibility = if (prefAiParticipative) View.VISIBLE else View.GONE
 
+        val hasAutofill = ::inlineAutofillManager.isInitialized &&
+            inlineAutofillManager.hasSuggestions() &&
+            composingBuffer.isEmpty() &&
+            !isAiBannerLayoutActive
+
         val hasClipboardPill = clipboardContainer?.visibility == View.VISIBLE
         val hasSuggestions = (suggestion1?.text?.isNotEmpty() == true && suggestion1?.visibility == View.VISIBLE) ||
-                             (suggestion2?.text?.isNotEmpty() == true && suggestion2?.visibility == View.VISIBLE) ||
-                             (suggestion3?.text?.isNotEmpty() == true && suggestion3?.visibility == View.VISIBLE) ||
-                             composingBuffer.isNotEmpty()
+            (suggestion2?.text?.isNotEmpty() == true && suggestion2?.visibility == View.VISIBLE) ||
+            (suggestion3?.text?.isNotEmpty() == true && suggestion3?.visibility == View.VISIBLE) ||
+            composingBuffer.isNotEmpty()
 
         val s1Text = suggestion1?.text?.toString() ?: ""
         val s2Text = suggestion2?.text?.toString() ?: ""
@@ -2109,53 +2130,61 @@ class StitchKeyboardService : InputMethodService() {
             !isSpecialSuggestionStrip
         ) View.VISIBLE else View.GONE
 
-        if (hasClipboardPill) {
+        if (hasAutofill) {
+            inlineAutofillContainer?.visibility = View.VISIBLE
+            clipboardContainer?.visibility = View.GONE
+            topCommandsBar?.visibility = View.GONE
+            suggestionContainer?.visibility = View.GONE
+            dragPill?.visibility = View.GONE
+        } else if (hasClipboardPill) {
+            inlineAutofillContainer?.visibility = View.GONE
             topCommandsBar?.visibility = View.GONE
             suggestionContainer?.visibility = View.GONE
             dragPill?.visibility = View.GONE
         } else if (hasSuggestions) {
+            inlineAutofillContainer?.visibility = View.GONE
             topCommandsBar?.visibility = View.GONE
             suggestionContainer?.visibility = View.VISIBLE
             dragPill?.visibility = View.GONE
         } else {
+            inlineAutofillContainer?.visibility = View.GONE
             suggestionContainer?.visibility = View.GONE
             topCommandsBar?.visibility = View.VISIBLE
             dragPill?.visibility = View.GONE
         }
     }
 
-    override fun onConfigureWindow(win: android.view.Window, isFullScreen: Boolean, isCandidatesOnly: Boolean) {
+    override fun onConfigureWindow(win: Window, isFullScreen: Boolean, isCandidatesOnly: Boolean) {
         super.onConfigureWindow(win, isFullScreen, isCandidatesOnly)
         applyGlassmorphismBlur(win)
     }
 
-    private fun applyGlassmorphismBlur(win: android.view.Window) {
+    private fun applyGlassmorphismBlur(win: Window) {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                win.setBackgroundBlurRadius(60)
+                win.setBackgroundBlurRadius(50)
             }
         } catch (_: Throwable) {}
     }
 
-    override fun onEvaluateFullscreenMode(): Boolean {
-        return false
-    }
+    override fun onEvaluateFullscreenMode(): Boolean = false
 
     override fun onEvaluateInputViewShown(): Boolean {
         super.onEvaluateInputViewShown()
         return true
     }
 
-    override fun onShowInputRequested(flags: Int, configChange: Boolean): Boolean {
-        return true
-    }
+    override fun onShowInputRequested(flags: Int, configChange: Boolean): Boolean = true
 
     override fun onFinishInputView(finishingInput: Boolean) {
         super.onFinishInputView(finishingInput)
         try {
             unregisterScreenshotObserver()
-            backspaceRunnable?.let { backspaceHandler.removeCallbacks(it) }
-            backspaceRunnable = null
+            clipboardCheckJob?.cancel()
+            hideKeyPopup()
+            if (::inlineAutofillManager.isInitialized) {
+                inlineAutofillManager.clear(inlineAutofillScrollable, inlineAutofillPinned)
+            }
             isSymbolMode = false
             isExtendedSymbolMode = false
             localEditCount = 0
@@ -2165,65 +2194,49 @@ class StitchKeyboardService : InputMethodService() {
             lastClipboardText = null
             lastClipboardImage = null
             composingBuffer.setLength(0)
+            updateTrieNextMask()
             clearPredictionsUi()
-            if (::numericRoot.isInitialized) {
-                numericRoot.visibility = View.GONE
-            }
-            if (::voiceRoot.isInitialized) {
-                voiceRoot.visibility = View.GONE
-            }
-            if (::emojiRoot.isInitialized) {
-                emojiRoot.visibility = View.GONE
-            }
-            if (::clipboardHistoryRoot.isInitialized) {
-                clipboardHistoryRoot.visibility = View.GONE
-            }
+            if (::numericRoot.isInitialized) numericRoot.visibility = View.GONE
+            if (::voiceRoot.isInitialized) voiceRoot.visibility = View.GONE
+            if (::emojiRoot.isInitialized) emojiRoot.visibility = View.GONE
+            if (::clipboardHistoryRoot.isInitialized) clipboardHistoryRoot.visibility = View.GONE
+            if (::cursorPadRoot.isInitialized) cursorPadRoot.visibility = View.GONE
         } catch (t: Throwable) {
             logServiceCrash("onFinishInputView", t)
         }
     }
 
-    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+    override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        keyPositionCache.clear()
+        planeOffsetCached = false
         applyFooterBottomPadding(computeKeyboardBottomPadding(0))
         mainInputView?.let { ViewCompat.requestApplyInsets(it) }
         if (::keyboardRoot.isInitialized) {
-            keyboardRoot.post { prewarmKeyPositions() }
+            keyboardRoot.post { cachePlaneOffset() }
         }
     }
-    
+
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
+        if (!restarting && ::inlineAutofillManager.isInitialized) {
+            inlineAutofillManager.clear(inlineAutofillScrollable, inlineAutofillPinned)
+        }
 
         attribute?.let { info ->
-            // 1. Verifica a flag padrão do Android (usada pelo Tessera Browser, Chrome, Firefox, etc.)
             val hasNoPersonalizedLearning = (info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0
-
-            // 2. Verifica os extras específicos do ecossistema Tessera
             val isTesseraIncognitoExtra = info.extras?.getBoolean("com.tessera.browser.INCOGNITO_MODE") == true
-
-            // 3. Verifica os identificadores privateImeOptions
             val isPrivateIme = info.privateImeOptions?.let { opts ->
                 opts.contains("com.tessera.browser.INCOGNITO", ignoreCase = true) ||
-                opts.contains("org.chromium.chrome.browser.incognito_mode", ignoreCase = true)
+                    opts.contains("org.chromium.chrome.browser.incognito_mode", ignoreCase = true)
             } == true
 
-            // Estado final de navegação anônima:
             isIncognitoActive = hasNoPersonalizedLearning || isTesseraIncognitoExtra || isPrivateIme
 
             if (isIncognitoActive) {
-                // ATIVAR MODO ANÔNIMO NO TESSERA-KEYBOARD:
-                // a) Muda a paleta do teclado para preto fosco com detalhes roxos/ametista
                 applyStealthIncognitoTheme()
-
-                // b) Pausa o aprendizado de palavras (NÃO salva o que foi digitado no banco SQLite/Room)
                 disableWordLearningAndHistory()
-
-                // c) Exibe o ícone de privacidade 🕵 na barra superior de sugestões do teclado
                 showIncognitoBadgeOnSuggestionStrip(true)
             } else {
-                // Volta para o tema normal e retoma o aprendizado de palavras
                 applyDefaultTheme()
                 enableWordLearningAndHistory()
                 showIncognitoBadgeOnSuggestionStrip(false)
@@ -2239,41 +2252,29 @@ class StitchKeyboardService : InputMethodService() {
     private fun applyStealthIncognitoTheme() {
         if (currentTheme != "Incognito") {
             currentTheme = "Incognito"
-            if (::keyboardRoot.isInitialized) {
-                setInputView(onCreateInputView())
-            }
+            applyThemeToLiveViews("Incognito")
         }
     }
 
     private fun applyDefaultTheme() {
-        val defaultTheme = getSharedPreferences("StitchPrefs", android.content.Context.MODE_PRIVATE)
+        val defaultTheme = getSharedPreferences("StitchPrefs", Context.MODE_PRIVATE)
             .getString("KEYBOARD_THEME", "Dark") ?: "Dark"
         if (currentTheme != defaultTheme) {
             currentTheme = defaultTheme
-            if (::keyboardRoot.isInitialized) {
-                setInputView(onCreateInputView())
-            }
+            applyThemeToLiveViews(defaultTheme)
         }
     }
 
     private fun disableWordLearningAndHistory() {
         isWordLearningEnabled = false
-        if (::predictionEngine.isInitialized) {
-            predictionEngine.isLearningEnabled = false
-        }
-        if (::localDict.isInitialized) {
-            localDict.isLearningEnabled = false
-        }
+        if (::predictionEngine.isInitialized) predictionEngine.isLearningEnabled = false
+        if (::localDict.isInitialized) localDict.isLearningEnabled = false
     }
 
     private fun enableWordLearningAndHistory() {
         isWordLearningEnabled = true
-        if (::predictionEngine.isInitialized) {
-            predictionEngine.isLearningEnabled = true
-        }
-        if (::localDict.isInitialized) {
-            localDict.isLearningEnabled = true
-        }
+        if (::predictionEngine.isInitialized) predictionEngine.isLearningEnabled = true
+        if (::localDict.isInitialized) localDict.isLearningEnabled = true
     }
 
     private fun showIncognitoBadgeOnSuggestionStrip(visible: Boolean) {
@@ -2286,9 +2287,7 @@ class StitchKeyboardService : InputMethodService() {
         } else {
             incognitoBadge?.visibility = View.GONE
             incognitoIconIndicator?.visibility = View.GONE
-            val hasSuggestions = !(suggestion1?.text.isNullOrEmpty() && suggestion2?.text.isNullOrEmpty() && suggestion3?.text.isNullOrEmpty())
-            dragPill?.alpha = if (hasSuggestions) 0f else 0.5f
-            dragPill?.visibility = View.VISIBLE
+            dragPill?.visibility = View.GONE
         }
     }
 
@@ -2299,35 +2298,34 @@ class StitchKeyboardService : InputMethodService() {
                 scope = CoroutineScope(Dispatchers.Main + serviceJob + coroutineExceptionHandler)
             }
             super.onStartInputView(info, restarting)
-            
-            // Garante que SEMPRE abre no modo alfabético (texto) e não de símbolos
+
             isSymbolMode = false
             isExtendedSymbolMode = false
-            if (::clipboardHistoryRoot.isInitialized) {
-                clipboardHistoryRoot.visibility = View.GONE
-            }
-            if (::emojiRoot.isInitialized) {
-                emojiRoot.visibility = View.GONE
-            }
-            if (::voiceRoot.isInitialized) {
-                voiceRoot.visibility = View.GONE
-            }
+            if (::clipboardHistoryRoot.isInitialized) clipboardHistoryRoot.visibility = View.GONE
+            if (::emojiRoot.isInitialized) emojiRoot.visibility = View.GONE
+            if (::voiceRoot.isInitialized) voiceRoot.visibility = View.GONE
+            if (::cursorPadRoot.isInitialized) cursorPadRoot.visibility = View.GONE
             if (::keyboardRoot.isInitialized) {
                 keyboardRoot.visibility = View.VISIBLE
             } else {
                 return
             }
-            
+
             refreshPreferences()
-            if (::keyboardRoot.isInitialized) {
-                applyKeyShapeDrawables(mainInputView ?: keyboardRoot.rootView ?: keyboardRoot)
+            applyOneHandedModeVisuals()
+            mainInputView?.let { applyKeyShapeDrawables(it) }
+
+            val commaOverride = when {
+                isEmailField(info) -> "@"
+                isUriField(info) -> "/"
+                else -> null
             }
-            numberRowContainer?.visibility = if (prefNumberRow) View.VISIBLE else View.GONE
-            if (::keyboardRoot.isInitialized) {
-                val typedGlow = android.util.TypedValue()
-                (currentThemedContext ?: this).theme.resolveAttribute(R.attr.stitchGlowColor, typedGlow, true)
-                swipeTrailView?.setTrailColor(typedGlow.data)
+
+            tesseraKeyPlane?.apply {
+                layoutMode = KeyboardLayoutMode.ALPHA
+                commaOverrideChar = commaOverride
             }
+
             registerScreenshotObserver()
             localEditCount = 0
             lastAutocorrection = null
@@ -2336,22 +2334,15 @@ class StitchKeyboardService : InputMethodService() {
             ghostTextManager.onStartInput(info)
             lastQueriedWord = ""
             composingBuffer.setLength(0)
+            updateTrieNextMask()
             exitEmojiSearchMode()
             suggestionContainer?.visibility = View.VISIBLE
 
-            if (::keyboardRoot.isInitialized) {
-                keyboardRoot.post { prewarmKeyPositions() }
-            }
-            
-            window?.window?.let { win ->
-                applyGlassmorphismBlur(win)
-            }
-            
-            val prefTheme = getSharedPreferences("StitchPrefs", android.content.Context.MODE_PRIVATE).getString("KEYBOARD_THEME", "Dark") ?: "Dark"
+            val prefTheme = getSharedPreferences("StitchPrefs", Context.MODE_PRIVATE).getString("KEYBOARD_THEME", "Dark") ?: "Dark"
             val targetTheme = if (isIncognitoActive) "Incognito" else prefTheme
             if (targetTheme != currentTheme) {
                 currentTheme = targetTheme
-                setInputView(onCreateInputView())
+                applyThemeToLiveViews(targetTheme)
             }
             showIncognitoBadgeOnSuggestionStrip(isIncognitoActive)
 
@@ -2360,16 +2351,17 @@ class StitchKeyboardService : InputMethodService() {
             isShifted = autoCap
             justCommittedSpace = false
             lastSpaceTime = 0L
-            updateKeyLabels()
-            updateShiftVisuals()
+            syncPlaneShiftState()
             updateEnterKeyAction(info)
             checkAndShowClipboardSuggestions()
             scheduleAsyncPrediction(composingBuffer.toString())
 
-            val rawScale = getSharedPreferences("StitchPrefs", android.content.Context.MODE_PRIVATE).getFloat("KEYBOARD_SCALE", 1.0f)
+            val rawScale = getSharedPreferences("StitchPrefs", Context.MODE_PRIVATE).getFloat("KEYBOARD_SCALE", 1.0f)
             val safeScale = if (rawScale.isNaN() || rawScale.isInfinite() || rawScale < 0.5f) 1.0f else rawScale.coerceIn(0.6f, 1.4f)
             cachedKeyboardScale = safeScale
             applyKeyboardScale(safeScale)
+
+            keyboardRoot.post { cachePlaneOffset() }
 
             if (::numericRoot.isInitialized && ::keyboardRoot.isInitialized) {
                 if (isNumericField(info)) {
@@ -2382,12 +2374,17 @@ class StitchKeyboardService : InputMethodService() {
                 } else {
                     numericRoot.visibility = View.GONE
                     keyboardRoot.visibility = View.VISIBLE
-                    if (::voiceRoot.isInitialized) voiceRoot.visibility = View.GONE
-                    if (::emojiRoot.isInitialized) emojiRoot.visibility = View.GONE
                 }
             }
         } catch (t: Throwable) {
             logServiceCrash("onStartInputView", t)
+        }
+    }
+
+    private fun syncPlaneShiftState() {
+        tesseraKeyPlane?.let { plane ->
+            plane.isCapsLock = isCapsLock
+            plane.isShifted = isShifted
         }
     }
 
@@ -2430,13 +2427,13 @@ class StitchKeyboardService : InputMethodService() {
         }
 
         val backspace = view.findViewById<View>(R.id.num_key_backspace)
-        val numBackspaceHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        val numBackspaceHandler = Handler(Looper.getMainLooper())
         var numBackspaceRunnable: Runnable? = null
         backspace?.setOnTouchListener { v, event ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
-                    triggerVibration()
-                    playClickFeedback()
+                    triggerVibration(isSpecial = true)
+                    playClickFeedback(isSpecial = true)
                     handleBackspace()
                     v.isPressed = true
                     numBackspaceRunnable = object : Runnable {
@@ -2458,81 +2455,48 @@ class StitchKeyboardService : InputMethodService() {
             }
         }
 
-        val enter = view.findViewById<View>(R.id.num_key_enter)
-        enter?.setOnClickListener {
+        view.findViewById<View>(R.id.num_key_enter)?.setOnClickListener {
             handleEnter()
-            triggerVibration()
+            triggerVibration(isSpecial = true)
         }
 
-        val abcBtn = view.findViewById<View>(R.id.num_key_abc)
-        abcBtn?.setOnClickListener {
-            triggerVibration()
-            playClickFeedback()
+        view.findViewById<View>(R.id.num_key_abc)?.setOnClickListener {
+            triggerVibration(isSpecial = true)
+            playClickFeedback(isSpecial = true)
             if (::numericRoot.isInitialized) numericRoot.visibility = View.GONE
             if (::keyboardRoot.isInitialized) keyboardRoot.visibility = View.VISIBLE
         }
 
-        val numClipboard = view.findViewById<View>(R.id.num_key_clipboard_top)
-        numClipboard?.setOnClickListener {
-            playClickFeedback()
-            triggerVibration()
+        view.findViewById<View>(R.id.num_key_clipboard_top)?.setOnClickListener {
+            playClickFeedback(isSpecial = true)
+            triggerVibration(isSpecial = true)
             showClipboardHistory()
         }
 
-        val numMic = view.findViewById<View>(R.id.num_key_mic_top)
-        numMic?.setOnClickListener {
-            playClickFeedback()
-            triggerVibration()
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                val intent = Intent(this, MainActivity::class.java)
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-                startActivity(intent)
-                Toast.makeText(this, "Conceda a permissão no app", Toast.LENGTH_LONG).show()
-                return@setOnClickListener
-            }
-            if (::keyboardRoot.isInitialized) keyboardRoot.visibility = View.GONE
-            if (::numericRoot.isInitialized) numericRoot.visibility = View.GONE
-            if (::voiceRoot.isInitialized) voiceRoot.visibility = View.VISIBLE
-            voiceText?.text = "Fale agora..."
-            startListening()
-            startWaveAnimation(view.rootView)
+        view.findViewById<View>(R.id.num_key_mic_top)?.setOnClickListener {
+            playClickFeedback(isSpecial = true)
+            triggerVibration(isSpecial = true)
+            launchVoiceInput(view.rootView)
         }
 
-        val numSettings = view.findViewById<View>(R.id.num_key_settings_top)
-        numSettings?.setOnClickListener {
-            playClickFeedback()
-            triggerVibration()
+        view.findViewById<View>(R.id.num_key_settings_top)?.setOnClickListener {
+            playClickFeedback(isSpecial = true)
+            triggerVibration(isSpecial = true)
             val intent = Intent(this, MainActivity::class.java)
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             startActivity(intent)
         }
     }
 
     private fun applyKeyboardScale(scale: Float) {
         val safeScale = if (scale.isNaN() || scale.isInfinite() || scale < 0.5f) 1.0f else scale.coerceIn(0.6f, 1.4f)
-        val density = resources.displayMetrics.density
-
+        tesseraKeyPlane?.keyboardScale = safeScale
+        planeOffsetCached = false
         if (::keyboardRoot.isInitialized) {
-            val rowsToScale = listOf(
-                R.id.key_q to 52f,
-                R.id.key_a to 52f,
-                R.id.key_z to 52f,
-                R.id.key_space to 48f
-            )
-            for ((id, baseDp) in rowsToScale) {
-                val key = keyboardRoot.findViewById<View>(id)
-                val row = key?.parent as? View
-                if (row != null) {
-                    val lp = row.layoutParams
-                    if (lp != null) {
-                        lp.height = (baseDp * density * safeScale).toInt()
-                        row.layoutParams = lp
-                    }
-                }
-            }
-            keyboardRoot.requestLayout()
+            keyboardRoot.post { cachePlaneOffset() }
         }
 
+        val density = resources.displayMetrics.density
         if (::numericRoot.isInitialized) {
             val numRows = listOf(
                 R.id.num_key_1 to 54f,
@@ -2561,7 +2525,7 @@ class StitchKeyboardService : InputMethodService() {
         var initialY = 0f
         var initialScale = cachedKeyboardScale
         var currentScale = cachedKeyboardScale
-        
+
         dragHandle.setOnTouchListener { v, event ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
@@ -2574,8 +2538,7 @@ class StitchKeyboardService : InputMethodService() {
                 MotionEvent.ACTION_MOVE -> {
                     val deltaY = event.rawY - initialY
                     val scaleDelta = -(deltaY / 1000f)
-                    var newScale = initialScale + scaleDelta
-                    newScale = newScale.coerceIn(0.6f, 1.4f)
+                    val newScale = (initialScale + scaleDelta).coerceIn(0.6f, 1.4f)
                     currentScale = newScale
                     applyKeyboardScale(newScale)
                     true
@@ -2583,9 +2546,8 @@ class StitchKeyboardService : InputMethodService() {
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     keyboardRoot.alpha = 1.0f
                     v.isPressed = false
-                    keyPositionCache.clear()
                     cachedKeyboardScale = currentScale
-                    getSharedPreferences("StitchPrefs", android.content.Context.MODE_PRIVATE)
+                    getSharedPreferences("StitchPrefs", Context.MODE_PRIVATE)
                         .edit().putFloat("KEYBOARD_SCALE", currentScale).apply()
                     applyKeyboardScale(currentScale)
                     true
@@ -2595,65 +2557,81 @@ class StitchKeyboardService : InputMethodService() {
         }
     }
 
-    @SuppressLint("ClickableViewAccessibility")
     private fun setupTesseraKeyPlane(plane: TesseraKeyPlaneView) {
         plane.setPalette(DynamicThemeResolver.resolve(this, currentTheme))
-        val sp = getSharedPreferences("StitchPrefs", Context.MODE_PRIVATE)
-        plane.isAdaptiveHitboxesEnabled = sp.getBoolean("PREF_ADAPTIVE_HITBOXES", true)
+        plane.isAdaptiveHitboxesEnabled = prefAdaptiveHitboxes
+        plane.useAbnt2Layout = prefAbnt2Layout
+        plane.showNumberRow = prefNumberRow
+        plane.showKeyHints = prefKeyHints
+        plane.keyShape = prefKeyShape
         plane.keyboardScale = cachedKeyboardScale
-        plane.showNumberRow = false
         plane.isGlideEnabled = prefGlideTyping
+        plane.isFlickAccentsEnabled = prefFlickAccents
+        plane.isSwipeDownHideEnabled = prefSwipeDownHide
+        plane.showKeyPopup = prefKeyPopup
 
         plane.listener = object : TesseraKeyPlaneView.KeyPlaneListener {
             override fun onChar(char: String) {
-                if (::hapticEngine.isInitialized) hapticEngine.performKeyPress(plane)
-                if (::acousticSoundEngine.isInitialized) acousticSoundEngine.playSound(isSpecialKey = false)
                 handleCharacterClick(char)
                 updateTrieNextMask()
             }
 
             override fun onBackspace() {
-                if (::hapticEngine.isInitialized) hapticEngine.performSpecialKey(plane)
-                if (::acousticSoundEngine.isInitialized) acousticSoundEngine.playSound(isSpecialKey = true)
                 handleBackspace()
                 updateTrieNextMask()
             }
 
+            override fun onBackspaceWordDelete() {
+                val deleted = deleteWordBeforeCursor()
+                if (deleted.isNotEmpty()) {
+                    swipeDeletedAccumulator.insert(0, deleted)
+                }
+                triggerVibration()
+                updateTrieNextMask()
+            }
+
+            override fun onBackspaceSwipeRestore() {
+                if (swipeDeletedAccumulator.isNotEmpty()) {
+                    val ic = currentInputConnection
+                    ic?.beginBatchEdit()
+                    localEditCount++
+                    ic?.commitText(swipeDeletedAccumulator.toString(), 1)
+                    ic?.endBatchEdit()
+                    swipeDeletedAccumulator.setLength(0)
+                    triggerVibration()
+                }
+            }
+
+            override fun onBackspaceSwipeCommit() {
+                if (swipeDeletedAccumulator.isNotEmpty()) {
+                    showUndoDeletePill(swipeDeletedAccumulator.toString())
+                    swipeDeletedAccumulator.setLength(0)
+                }
+            }
+
             override fun onSpace() {
-                if (::hapticEngine.isInitialized) hapticEngine.performKeyPress(plane)
-                if (::acousticSoundEngine.isInitialized) acousticSoundEngine.playSound(isSpecialKey = true)
                 handleSpace()
                 updateTrieNextMask()
             }
 
             override fun onEnter() {
-                if (::hapticEngine.isInitialized) hapticEngine.performSpecialKey(plane)
-                if (::acousticSoundEngine.isInitialized) acousticSoundEngine.playSound(isSpecialKey = true)
                 handleEnter()
                 updateTrieNextMask()
             }
 
             override fun onShiftClick(isDoubleClick: Boolean) {
-                if (::hapticEngine.isInitialized) hapticEngine.performSpecialKey(plane)
-                if (::acousticSoundEngine.isInitialized) acousticSoundEngine.playSound(isSpecialKey = true)
                 handleShiftAction(isDoubleClick)
             }
 
             override fun onModeToggle() {
-                if (::hapticEngine.isInitialized) hapticEngine.performSpecialKey(plane)
-                if (::acousticSoundEngine.isInitialized) acousticSoundEngine.playSound(isSpecialKey = true)
                 toggleKeyboardMode()
             }
 
             override fun onExtendedModeToggle() {
-                if (::hapticEngine.isInitialized) hapticEngine.performSpecialKey(plane)
-                if (::acousticSoundEngine.isInitialized) acousticSoundEngine.playSound(isSpecialKey = true)
                 toggleExtendedSymbols()
             }
 
             override fun onFlickUp(char: String) {
-                if (::hapticEngine.isInitialized) hapticEngine.performKeyPress(plane)
-                if (::acousticSoundEngine.isInitialized) acousticSoundEngine.playSound(isSpecialKey = false)
                 handleCharacterClick(char)
                 updateTrieNextMask()
             }
@@ -2667,13 +2645,13 @@ class StitchKeyboardService : InputMethodService() {
                 if (!prefGlideTyping) return
                 swipeTrailView?.fadeAndClear()
                 swipeTrajectory.clear()
-                swipeTrajectory.add(com.example.engine.TrajectoryPoint(x, y, android.os.SystemClock.uptimeMillis()))
+                swipeTrajectory.add(TrajectoryPoint(x, y, SystemClock.uptimeMillis()))
                 swipeTrailView?.addPoint(x, y)
             }
 
             override fun onGlideMove(x: Float, y: Float, time: Long) {
                 if (!prefGlideTyping) return
-                swipeTrajectory.add(com.example.engine.TrajectoryPoint(x, y, time))
+                swipeTrajectory.add(TrajectoryPoint(x, y, time))
                 swipeTrailView?.addPoint(x, y)
                 throttleGlideLivePreview()
             }
@@ -2684,17 +2662,42 @@ class StitchKeyboardService : InputMethodService() {
                 commitGlideGesture()
             }
 
-            override fun onKeyTouchDown() {}
+            override fun onKeyTouchDown(isSpecialKey: Boolean) {
+                if (::hapticEngine.isInitialized) {
+                    if (isSpecialKey) hapticEngine.performSpecialKey(plane) else hapticEngine.performKeyPress(plane)
+                }
+                if (::acousticSoundEngine.isInitialized) {
+                    acousticSoundEngine.playSound(isSpecialKey = isSpecialKey)
+                }
+            }
 
             override fun onAccentSelectedTick() {
                 if (::hapticEngine.isInitialized) hapticEngine.performMicroTick(plane)
+            }
+
+            override fun onOpenEmoji() {
+                triggerVibration(isSpecial = true)
+                openEmojiCategories()
+            }
+
+            override fun onSwipeDownHide() {
+                triggerVibration(isSpecial = true)
+                requestHideSelf(0)
+            }
+
+            override fun onKeyPreviewShow(label: String, visualRect: RectF) {
+                showKeyPopupForRect(label, visualRect)
+            }
+
+            override fun onKeyPreviewHide() {
+                hideKeyPopup()
             }
         }
     }
 
     private fun updateTrieNextMask() {
         val plane = tesseraKeyPlane ?: return
-        if (!plane.isAdaptiveHitboxesEnabled) {
+        if (!plane.isAdaptiveHitboxesEnabled || isSymbolMode) {
             plane.validNextCharsMask = 0
             return
         }
@@ -2715,30 +2718,25 @@ class StitchKeyboardService : InputMethodService() {
             }
             ic.beginBatchEdit()
             localEditCount++
+            val beforeLen = ic.getTextBeforeCursor(1000, 0)?.length ?: 0
             ic.commitText(newText, 1)
-            ic.setSelection(ic.getTextBeforeCursor(1000, 0)?.length ?: 0, ic.getTextBeforeCursor(1000, 0)?.length ?: 0)
+            ic.setSelection(beforeLen + newText.length, beforeLen + newText.length)
             ic.endBatchEdit()
             return
         }
 
-        val plane = tesseraKeyPlane
-        if (plane != null) {
-            if (isDoubleClick) {
-                plane.isCapsLock = !plane.isCapsLock
-                plane.isShifted = plane.isCapsLock
-            } else {
-                if (plane.isCapsLock) {
-                    plane.isCapsLock = false
-                    plane.isShifted = false
-                } else {
-                    plane.isShifted = !plane.isShifted
-                }
-            }
-            isShifted = plane.isShifted
-            isCapsLock = plane.isCapsLock
+        if (isDoubleClick) {
+            isCapsLock = !isCapsLock
+            isShifted = isCapsLock
         } else {
-            handleShiftClick()
+            if (isCapsLock) {
+                isCapsLock = false
+                isShifted = false
+            } else {
+                isShifted = !isShifted
+            }
         }
+        syncPlaneShiftState()
     }
 
     private fun handleSpace() {
@@ -2768,7 +2766,7 @@ class StitchKeyboardService : InputMethodService() {
                 ic?.beginBatchEdit()
                 localEditCount++
                 ic?.deleteSurroundingText(deleteLen, 0)
-                ic?.commitText(snippetExp + " ", 1)
+                ic?.commitText("$snippetExp ", 1)
                 ic?.endBatchEdit()
                 composingBuffer.setLength(0)
                 lastCommittedWord = null
@@ -2779,9 +2777,8 @@ class StitchKeyboardService : InputMethodService() {
             }
         }
 
-        val now = android.os.SystemClock.uptimeMillis()
-        val doubleSpacePref = prefDoubleSpacePeriod
-        if (doubleSpacePref && now - lastSpaceTime < 350L && lastWord.isEmpty() && justCommittedSpace) {
+        val now = SystemClock.uptimeMillis()
+        if (prefDoubleSpacePeriod && now - lastSpaceTime < 350L && lastWord.isEmpty() && justCommittedSpace) {
             ic?.beginBatchEdit()
             localEditCount++
             ic?.deleteSurroundingText(1, 0)
@@ -2801,24 +2798,27 @@ class StitchKeyboardService : InputMethodService() {
         val candidateToUse = directAutocorrect ?: centerCandidate
 
         val doAutocorrect = shouldAutocorrect(editorInfo) &&
-                lastWord.length in 2..30 &&
-                candidateToUse.isNotEmpty() &&
-                !candidateToUse.equals(lastWord, ignoreCase = true) &&
-                lastWord != lastUndoneWord
+            lastWord.length in 2..30 &&
+            candidateToUse.isNotEmpty() &&
+            !candidateToUse.equals(lastWord, ignoreCase = true) &&
+            lastWord != lastUndoneWord
 
         if (doAutocorrect) {
             ic?.beginBatchEdit()
             localEditCount++
             ic?.deleteSurroundingText(lastWord.length, 0)
-            ic?.commitText(candidateToUse + " ", 1)
+            ic?.commitText("$candidateToUse ", 1)
             ic?.endBatchEdit()
             lastAutocorrection = LastAutocorrection(lastWord, candidateToUse)
-            
+
             if (!isIncognitoActive && isWordLearningEnabled && !isPrivateOrPassword(currentInputEditorInfo)) {
-                if (lastCommittedWord != null && lastCommittedWord != candidateToUse) {
-                    predictionEngine.learnBigram(lastCommittedWord!!, candidateToUse)
+                val prev = lastCommittedWord
+                scope.launch(Dispatchers.Default) {
+                    if (prev != null && prev != candidateToUse) {
+                        predictionEngine.learnBigram(prev, candidateToUse)
+                    }
+                    predictionEngine.learnWord(candidateToUse)
                 }
-                predictionEngine.learnWord(candidateToUse)
             }
             lastCommittedWord = candidateToUse
         } else {
@@ -2827,10 +2827,13 @@ class StitchKeyboardService : InputMethodService() {
             lastAutocorrection = null
             if (lastWord.isNotEmpty()) {
                 if (!isIncognitoActive && isWordLearningEnabled && !isPrivateOrPassword(currentInputEditorInfo)) {
-                    if (lastCommittedWord != null && lastCommittedWord != lastWord) {
-                        predictionEngine.learnBigram(lastCommittedWord!!, lastWord)
+                    val prev = lastCommittedWord
+                    scope.launch(Dispatchers.Default) {
+                        if (prev != null && prev != lastWord) {
+                            predictionEngine.learnBigram(prev, lastWord)
+                        }
+                        predictionEngine.learnWord(lastWord)
                     }
-                    predictionEngine.learnWord(lastWord)
                 }
                 lastCommittedWord = lastWord
             }
@@ -2844,7 +2847,7 @@ class StitchKeyboardService : InputMethodService() {
         val count = kotlin.math.abs(deltaSteps).coerceIn(1, 8)
         for (i in 0 until count) {
             if (isSelecting) {
-                val downTime = android.os.SystemClock.uptimeMillis()
+                val downTime = SystemClock.uptimeMillis()
                 currentInputConnection?.sendKeyEvent(KeyEvent(downTime, downTime, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SHIFT_LEFT, 0, KeyEvent.META_SHIFT_ON))
                 val dpadKey = if (isLeft) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT
                 currentInputConnection?.sendKeyEvent(KeyEvent(downTime, downTime, KeyEvent.ACTION_DOWN, dpadKey, 0, KeyEvent.META_SHIFT_ON))
@@ -2862,12 +2865,15 @@ class StitchKeyboardService : InputMethodService() {
             KeyboardLayoutMode.ALPHA -> {
                 plane.layoutMode = KeyboardLayoutMode.SYMBOLS
                 isSymbolMode = true
+                isExtendedSymbolMode = false
             }
             KeyboardLayoutMode.SYMBOLS, KeyboardLayoutMode.EXTENDED_SYMBOLS -> {
                 plane.layoutMode = KeyboardLayoutMode.ALPHA
                 isSymbolMode = false
+                isExtendedSymbolMode = false
             }
         }
+        updateTrieNextMask()
     }
 
     private fun toggleExtendedSymbols() {
@@ -2875,19 +2881,22 @@ class StitchKeyboardService : InputMethodService() {
         when (plane.layoutMode) {
             KeyboardLayoutMode.SYMBOLS -> {
                 plane.layoutMode = KeyboardLayoutMode.EXTENDED_SYMBOLS
+                isExtendedSymbolMode = true
             }
             KeyboardLayoutMode.EXTENDED_SYMBOLS -> {
                 plane.layoutMode = KeyboardLayoutMode.SYMBOLS
+                isExtendedSymbolMode = false
             }
             KeyboardLayoutMode.ALPHA -> {
                 plane.layoutMode = KeyboardLayoutMode.EXTENDED_SYMBOLS
                 isSymbolMode = true
+                isExtendedSymbolMode = true
             }
         }
     }
 
     private fun throttleGlideLivePreview() {
-        val now = android.os.SystemClock.uptimeMillis()
+        val now = SystemClock.uptimeMillis()
         if (now - lastGlideThrottleTime < 45L) return
         lastGlideThrottleTime = now
 
@@ -2900,8 +2909,10 @@ class StitchKeyboardService : InputMethodService() {
             val candidates = predictionEngine.getSwipePredictions(copy, keyBounds, lastCommittedWord)
             if (candidates.isNotEmpty()) {
                 withContext(Dispatchers.Main) {
-                    suggestion2?.text = candidates[0]
-                    suggestion2?.isSelected = true
+                    updateSuggestionView(suggestion1, candidates.getOrElse(1) { "" })
+                    updateSuggestionView(suggestion2, candidates[0])
+                    updateSuggestionView(suggestion3, candidates.getOrElse(2) { "" })
+                    updateTopStripVisibility()
                 }
             }
         }
@@ -2917,7 +2928,13 @@ class StitchKeyboardService : InputMethodService() {
             val candidates = predictionEngine.getSwipePredictions(copy, keyBounds, lastCommittedWord)
             withContext(Dispatchers.Main) {
                 if (candidates.isNotEmpty()) {
-                    val best = candidates[0]
+                    if (isEmojiSearchMode) {
+                        emojiSearchQuery = candidates[0].lowercase()
+                        updateEmojiSearchUi()
+                        return@withContext
+                    }
+                    val bestRaw = candidates[0]
+                    val best = if (isShifted) bestRaw.replaceFirstChar { it.uppercase() } else bestRaw
                     val ic = currentInputConnection
                     if (ic != null) {
                         ic.beginBatchEdit()
@@ -2926,9 +2943,21 @@ class StitchKeyboardService : InputMethodService() {
                         ic.endBatchEdit()
                         if (::hapticEngine.isInitialized) hapticEngine.performGlideCommit(plane)
                         if (::acousticSoundEngine.isInitialized) acousticSoundEngine.playSound(isSpecialKey = false)
-                        lastCommittedWord = best
+                        if (isShifted && !isCapsLock) {
+                            isShifted = false
+                            syncPlaneShiftState()
+                        }
+                        lastCommittedWord = bestRaw.lowercase()
                         composingBuffer.setLength(0)
-                        scheduleAsyncPrediction("", best)
+                        justCommittedSpace = true
+                        if (candidates.size > 1) {
+                            updateSuggestionView(suggestion1, candidates[0])
+                            updateSuggestionView(suggestion2, candidates[1])
+                            updateSuggestionView(suggestion3, candidates.getOrElse(2) { "" })
+                            updateTopStripVisibility()
+                        } else {
+                            scheduleAsyncPrediction("", lastCommittedWord)
+                        }
                     }
                 }
             }
@@ -3000,7 +3029,7 @@ class StitchKeyboardService : InputMethodService() {
             if (::hapticEngine.isInitialized) hapticEngine.performMicroTick(view)
             if (::acousticSoundEngine.isInitialized) acousticSoundEngine.playSound(isSpecialKey = true)
             if (isCursorSelecting) {
-                val downTime = android.os.SystemClock.uptimeMillis()
+                val downTime = SystemClock.uptimeMillis()
                 currentInputConnection?.sendKeyEvent(KeyEvent(downTime, downTime, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SHIFT_LEFT, 0, KeyEvent.META_SHIFT_ON))
                 currentInputConnection?.sendKeyEvent(KeyEvent(downTime, downTime, KeyEvent.ACTION_DOWN, keyCode, 0, KeyEvent.META_SHIFT_ON))
                 currentInputConnection?.sendKeyEvent(KeyEvent(downTime, downTime, KeyEvent.ACTION_UP, keyCode, 0, KeyEvent.META_SHIFT_ON))
@@ -3016,227 +3045,17 @@ class StitchKeyboardService : InputMethodService() {
         view.findViewById<View>(R.id.cursor_btn_right)?.setOnClickListener { sendDpad(KeyEvent.KEYCODE_DPAD_RIGHT) }
     }
 
-    private fun setupKeys(view: View) {
-        tesseraKeyPlane = null
-        alphabetKeys.clear()
-        keyViewMap.clear()
-
-        val keysContainer = view.findViewById<View>(R.id.keys_container)
-
-        for ((id, _) in idMapLetters) {
-            val keyView = view.findViewById<android.widget.TextView>(id) ?: continue
-            keyViewMap[id] = keyView
-            
-            var isLongPress = false
-            var longPressRunnable: Runnable? = null
-            var downRawX = 0f
-            var downRawY = 0f
-            var downTime = 0L
-            var isFlickHandled = false
-            var isSwipingGesture = false
-            val swipeVisitedChars = mutableListOf<Char>()
-            val swipeTrajectory = mutableListOf<com.example.engine.TrajectoryPoint>()
-
-            keyView.setOnTouchListener { v, event ->
-                when (event.action) {
-                    android.view.MotionEvent.ACTION_DOWN -> {
-                        isLongPress = false
-                        isSwipingGesture = false
-                        isFlickHandled = false
-                        downRawX = event.rawX
-                        downRawY = event.rawY
-                        downTime = android.os.SystemClock.uptimeMillis()
-                        swipeVisitedChars.clear()
-                        swipeTrajectory.clear()
-                        swipeTrajectory.add(com.example.engine.TrajectoryPoint(event.rawX, event.rawY, event.eventTime))
-                        v.parent?.requestDisallowInterceptTouchEvent(true)
-
-                        val currentChar = getCharForId(id) ?: return@setOnTouchListener false
-                        val uppercaseChar = if (isShifted && !isSymbolMode) currentChar.uppercase() else currentChar
-                        swipeVisitedChars.add(currentChar.first().lowercaseChar())
-
-                        triggerVibration()
-                        playClickFeedback()
-                        showKeyPopup(keyView, uppercaseChar)
-                        v.isPressed = true
-                        v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(35).start()
-
-                        longPressRunnable = Runnable {
-                            isLongPress = true
-                            hideKeyPopup()
-                            v.animate().scaleX(1.0f).scaleY(1.0f).setDuration(60).start()
-                            if (id == R.id.key_comma) {
-                                openEmojiCategories()
-                                triggerVibration()
-                            } else if (!isSymbolMode) {
-                                showAccentsPopup(keyView, currentChar)
-                                triggerVibration()
-                            }
-                        }
-                        mainHandler.postDelayed(longPressRunnable!!, 350)
-                        true
-                    }
-                    android.view.MotionEvent.ACTION_MOVE -> {
-                        val density = resources.displayMetrics.density
-                        val deltaY = event.rawY - downRawY
-                        val deltaX = event.rawX - downRawX
-
-                        // 1. Swipe Down rápido para fechar o teclado
-                        if (prefSwipeDownHide && deltaY > 44 * density && kotlin.math.abs(deltaX) < 26 * density && !isSwipingGesture) {
-                            isFlickHandled = true
-                            longPressRunnable?.let { mainHandler.removeCallbacks(it) }
-                            hideKeyPopup()
-                            v.isPressed = false
-                            v.animate().scaleX(1.0f).scaleY(1.0f).setDuration(60).start()
-                            triggerVibration()
-                            requestHideSelf(0)
-                            return@setOnTouchListener true
-                        }
-
-                        if (!prefGlideTyping || isSymbolMode || isFlickHandled) return@setOnTouchListener false
-                        val dist = Math.hypot(deltaX.toDouble(), deltaY.toDouble())
-                        if (dist > 18 * density && !isSwipingGesture) {
-                            isSwipingGesture = true
-                            longPressRunnable?.let { mainHandler.removeCallbacks(it) }
-                            hideKeyPopup()
-                            v.isPressed = false
-                            v.animate().scaleX(1.0f).scaleY(1.0f).setDuration(60).start()
-                        }
-                        if (isSwipingGesture) {
-                            val containerLoc = IntArray(2)
-                            keysContainer?.getLocationOnScreen(containerLoc)
-                            swipeTrailView?.addPoint(event.rawX - containerLoc[0], event.rawY - containerLoc[1])
-                            swipeTrajectory.add(com.example.engine.TrajectoryPoint(event.rawX, event.rawY, event.eventTime))
-
-                            val rx = event.rawX.toInt()
-                            val ry = event.rawY.toInt()
-                            val touchedChar = keyBoundsMap.entries.firstOrNull { it.value.contains(rx, ry) }?.key
-                                ?: run {
-                                    val maxDistSq = (36 * density) * (36 * density)
-                                    keyBoundsMap.entries
-                                        .map { entry ->
-                                            val cx = entry.value.centerX()
-                                            val cy = entry.value.centerY()
-                                            val dSq = (cx - rx) * (cx - rx) + (cy - ry) * (cy - ry)
-                                            entry.key to dSq
-                                        }
-                                        .filter { it.second <= maxDistSq }
-                                        .minByOrNull { it.second }
-                                        ?.first
-                                    }
-
-                            if (touchedChar != null && (swipeVisitedChars.isEmpty() || swipeVisitedChars.last() != touchedChar)) {
-                                swipeVisitedChars.add(touchedChar)
-                                triggerVibration()
-                            }
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                    android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
-                        longPressRunnable?.let { mainHandler.removeCallbacks(it) }
-                        hideKeyPopup()
-                        v.isPressed = false
-                        v.animate().scaleX(1.0f).scaleY(1.0f).setDuration(45).start()
-
-                        if (isFlickHandled) {
-                            return@setOnTouchListener true
-                        }
-                        
-                        if (isSwipingGesture) {
-                            isSwipingGesture = false
-                            swipeTrajectory.add(com.example.engine.TrajectoryPoint(event.rawX, event.rawY, event.eventTime))
-                            swipeTrailView?.fadeAndClear()
-
-                            // 1. Prioriza reconhecimento espacial contínuo da trajetória via IA/Trie
-                            var candidates = try {
-                                predictionEngine.getSwipePredictions(swipeTrajectory, keyBoundsMap, lastCommittedWord)
-                            } catch (t: Throwable) {
-                                logServiceCrash("swipeTrajectory", t)
-                                emptyList()
-                            }
-
-                            // 2. Fallback resiliente para padrão discreto caso a trajetória seja ultra-curta
-                            if (candidates.isEmpty() && swipeVisitedChars.size >= 2) {
-                                val pattern = swipeVisitedChars.joinToString("")
-                                candidates = try {
-                                    predictionEngine.getSwipePredictions(pattern)
-                                } catch (t: Throwable) {
-                                    logServiceCrash("swipePattern", t)
-                                    emptyList()
-                                }
-                            }
-
-                            if (candidates.isNotEmpty()) {
-                                if (isEmojiSearchMode) {
-                                    emojiSearchQuery = candidates[0].lowercase()
-                                    updateEmojiSearchUi()
-                                    triggerVibration()
-                                    playClickFeedback()
-                                    return@setOnTouchListener true
-                                }
-                                val bestWord = if (isShifted) candidates[0].replaceFirstChar { it.uppercase() } else candidates[0]
-                                val ic = currentInputConnection
-                                ic?.beginBatchEdit()
-                                localEditCount++
-                                composingBuffer.setLength(0)
-                                ic?.commitText(bestWord + " ", 1)
-                                lastCommittedWord = candidates[0].lowercase()
-                                ic?.endBatchEdit()
-                                triggerVibration()
-                                playClickFeedback()
-
-                                if (candidates.size > 1) {
-                                    updateSuggestionView(suggestion1, candidates[0])
-                                    updateSuggestionView(suggestion2, candidates[1])
-                                    updateSuggestionView(suggestion3, if (candidates.size > 2) candidates[2] else "")
-                                } else {
-                                    scheduleAsyncPrediction("", lastCommittedWord)
-                                }
-                            }
-                            true
-                        } else if (event.action == android.view.MotionEvent.ACTION_UP && !isLongPress) {
-                            val density = resources.displayMetrics.density
-                            val pressDuration = android.os.SystemClock.uptimeMillis() - downTime
-                            val upwardDelta = downRawY - event.rawY
-                            val horizontalDelta = kotlin.math.abs(event.rawX - downRawX)
-                            val isFlickUp = prefFlickAccents && !isSymbolMode &&
-                                    upwardDelta > 18 * density && horizontalDelta < 18 * density && pressDuration < 340L
-
-                            val currentChar = getCharForId(id)
-                            if (currentChar != null) {
-                                if (isFlickUp) {
-                                    val flickChar = getFlickChar(currentChar) ?: if (prefKeyHints) keyHintsMap[id] else null
-                                    if (flickChar != null) {
-                                        handleCharacterClick(flickChar)
-                                        return@setOnTouchListener true
-                                    }
-                                }
-                                handleCharacterClick(currentChar)
-                            }
-                            true
-                        } else {
-                            true
-                        }
-                    }
-                    else -> false
-                }
-            }
-        }
-
-        updateKeyLabels()
-    }
-    
     fun openEmojiCategories() {
         if (!::emojiRoot.isInitialized) return
         exitEmojiSearchMode()
+        ensureEmojiGridBuilt()
         val targetHeight = if (::keyboardRoot.isInitialized && keyboardRoot.height > 0) keyboardRoot.height else (260 * resources.displayMetrics.density).toInt()
         emojiRoot.layoutParams.height = targetHeight
         if (::keyboardRoot.isInitialized) keyboardRoot.visibility = View.GONE
         if (::voiceRoot.isInitialized) voiceRoot.visibility = View.GONE
         if (::numericRoot.isInitialized) numericRoot.visibility = View.GONE
         if (::clipboardHistoryRoot.isInitialized) clipboardHistoryRoot.visibility = View.GONE
+        if (::cursorPadRoot.isInitialized) cursorPadRoot.visibility = View.GONE
         emojiRoot.visibility = View.VISIBLE
     }
 
@@ -3253,6 +3072,7 @@ class StitchKeyboardService : InputMethodService() {
         dragPill?.visibility = View.GONE
         suggestionContainer?.visibility = View.GONE
         clipboardContainer?.visibility = View.GONE
+        inlineAutofillContainer?.visibility = View.GONE
         topCommandsBar?.visibility = View.GONE
         emojiSearchModeContainer?.visibility = View.VISIBLE
 
@@ -3283,35 +3103,13 @@ class StitchKeyboardService : InputMethodService() {
             queryView.text = "Buscar emojis..."
             queryView.alpha = 0.5f
             clearBtn?.visibility = View.GONE
-
             for (emoji in popularEmojis) {
-                val tv = TextView(ctx).apply {
-                    text = emoji
-                    textSize = 22f
-                    gravity = Gravity.CENTER
-                    val pad = (7 * density).toInt()
-                    setPadding(pad, 0, pad, 0)
-                    val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT)
-                    layoutParams = lp
-                    val rippleVal = android.util.TypedValue()
-                    if (ctx.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, rippleVal, true)) {
-                        setBackgroundResource(rippleVal.resourceId)
-                    }
-                    isClickable = true
-                    isFocusable = true
-                    setOnClickListener {
-                        playClickFeedback()
-                        triggerVibration()
-                        currentInputConnection?.commitText(emoji, 1)
-                    }
-                }
-                resultsContainer.addView(tv)
+                resultsContainer.addView(createStripEmojiView(ctx, emoji, density))
             }
         } else {
             queryView.text = emojiSearchQuery
             queryView.alpha = 1.0f
             clearBtn?.visibility = View.VISIBLE
-
             val matches = EmojiDictionary.search(emojiSearchQuery)
             if (matches.isEmpty()) {
                 val emptyTv = TextView(ctx).apply {
@@ -3326,471 +3124,194 @@ class StitchKeyboardService : InputMethodService() {
                 resultsContainer.addView(emptyTv)
             } else {
                 for (emoji in matches) {
-                    val tv = TextView(ctx).apply {
-                        text = emoji
-                        textSize = 22f
-                        gravity = Gravity.CENTER
-                        val pad = (7 * density).toInt()
-                        setPadding(pad, 0, pad, 0)
-                        val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT)
-                        layoutParams = lp
-                        val rippleVal = android.util.TypedValue()
-                        if (ctx.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, rippleVal, true)) {
-                            setBackgroundResource(rippleVal.resourceId)
-                        }
-                        isClickable = true
-                        isFocusable = true
-                        setOnClickListener {
-                            playClickFeedback()
-                            triggerVibration()
-                            currentInputConnection?.commitText(emoji, 1)
-                        }
-                    }
-                    resultsContainer.addView(tv)
+                    resultsContainer.addView(createStripEmojiView(ctx, emoji, density))
                 }
             }
         }
     }
-    
-    private fun setupEmojiKeyboard(view: View) {
-        val emojiCategories = mapOf(
-            "Smileys & Emotion" to listOf(
-                "😀","😃","😄","😁","😆","😅","😂","🤣","🥲","🥹","☺️","😊","😇","🙂","🙃","😉","😌","😍","🥰","😘","😗","😙","😚","😋","😛","😝","😜","🤪","🤨","🧐","🤓","😎","🥸","🤩","🥳","😏","😒","😞","😔","😟","😕","🙁","☹️","😣","😖","😫","😩","🥺","😢","😭","😮‍💨","😤","😠","😡","🤬","🤯","😳","🥵","🥶","😱","😨","😰","😥","😓","🫣","🤗","🫡","🤔","🫢","🤭","🤫","🤥","😶","😶‍🌫️","😐","😑","😬","🫨","🫠","🙄","😯","😦","😧","😮","😲","🥱","😴","🤤","😪","😵","😵‍💫","🫥","🤐","🥴","🤢","🤮","🤧","😷","🤒","🤕","🤑","🤠","😈","👿","👹","👺","🤡","💩","👻","💀","☠️","👽","👾","🤖","🎃","😺","😸","😹","😻","😼","😽","🙀","😿","😾",
-            ),
-            "People & Body" to listOf(
-                "👋","🤚","🖐️","✋","🖖","🫱","🫲","🫳","🫴","🫷","🫸","👌","🤌","🤏","✌️","🤞","🫰","🤟","🤘","🤙","👈","👉","👆","🖕","👇","☝️","👍","👎","✊","👊","🤛","🤜","👏","🙌","🫶","👐","🤲","🤝","🙏","✍️","💅","🤳","💪","🦾","🦿","🦵","🦶","👂","🦻","👃","🧠","🫀","🫁","🦷","🦴","👀","👁️","👅","👄","🫦","👶","👧","🧒","👦","👩","🧑","👨"
-            ),
-            "Animals & Nature" to listOf(
-                "🐵","🐒","🦍","🦧","🐶","🐕","🦮","🐕‍🦺","🐩","🐺","🦊","🦝","🐱","🐈","🐈‍⬛","🦁","🐯","🐅","🐆","🐴","🫎","🫏","🐎","🦄","🦓","🦌","🦬","🐮","🐂","🐃","🐄","🐷","🐖","🐗","🐽","🐏","🐑","🐐","🐪","🐫","🦙","🦒","🐘","🦣","🦏","🦛","🐭","🐁","🐀","🐹","🐰","🐇","🐿️","🦫","🦔","🦇","🐻","🐻‍❄️","🐨","🐼","🦥","🦦","🦨","🦘","🦡","🐾"
-            ),
-            "Food & Drink" to listOf(
-                "🍇","🍈","🍉","🍊","🍋","🍌","🍍","🥭","🍎","🍏","🍐","🍑","🍒","🍓","🫐","🥝","🍅","🫒","🥥","🥑","🍆","🥔","🥕","🌽","🌶️","🫑","🥒","🥬","🥦","🧄","🧅","🍄","🥜","🫘","🌰","🍞","🥐","🥖","🫓","🥨","🥯","🥞","🧇","🧀","🍖","🍗","🥩","🥓","🍔","🍟","🍕","🌭","🥪","🌮","🌯","🫔","🥙","🧆","🥚","🍳","🥘","🍲","🫕","🥣","🥗","🍿","🧈","🧂","🥫"
-            ),
-            "Objects & Symbols" to listOf(
-                "❤️","🧡","💛","💚","💙","🩵","💜","🤎","🖤","🩶","🤍","🩷","💘","💝","💖","💗","💓","💞","💕","💌","💟","💔","❤️‍🔥","❤️‍🩹","💋","💯","💢","💥","💫","💦","💨","🕳️","💣","💬","👁️‍🗨️","🗨️","🗯️","💭","💤","🌍","🌎","🌏","🌐","🗺️","🗾","🧭","🏔️","⛰️","🌋","🗻","🏕️","🏖️","🏜️","🏝️","🏞️","🏟️","🏛️","🏗️","🧱","🪨","🪵"
-            ),
-            "Flags" to listOf(
-                "🏁","🚩","🎌","🏴","🏳️","🏳️‍🌈","🏳️‍⚧️","🏴‍☠️","🇧🇷","🇵🇹","🇺🇸","🇪🇸","🇫🇷","🇩🇪","🇮🇹","🇬🇧","🇯🇵","🇨🇳","🇦🇷","🇨🇦","🇲🇽"
-            )
-        )
 
-        val emojiListsContainer = view.findViewById<android.widget.LinearLayout>(R.id.emoji_lists_container)
-        emojiListsContainer?.removeAllViews()
+    private fun createStripEmojiView(ctx: Context, emoji: String, density: Float): TextView {
+        return TextView(ctx).apply {
+            text = emoji
+            textSize = 22f
+            gravity = Gravity.CENTER
+            val pad = (7 * density).toInt()
+            setPadding(pad, 0, pad, 0)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT)
+            val rippleVal = TypedValue()
+            if (ctx.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, rippleVal, true)) {
+                setBackgroundResource(rippleVal.resourceId)
+            }
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                playClickFeedback()
+                triggerVibration()
+                currentInputConnection?.commitText(emoji, 1)
+                if (::recentEmojiManager.isInitialized) {
+                    recentEmojiManager.recordEmojiUsage(emoji, isIncognitoActive || isPrivateOrPassword(currentInputEditorInfo))
+                }
+            }
+        }
+    }
+
+    private var emojiCategoryViews = mutableMapOf<String, View>()
+    private var recentEmojiGrid: GridLayout? = null
+
+    private fun setupEmojiListeners(view: View) {
+        view.findViewById<View>(R.id.btn_close_emoji)?.setOnClickListener {
+            playClickFeedback()
+            emojiRoot.visibility = View.GONE
+            keyboardRoot.visibility = View.VISIBLE
+        }
+        view.findViewById<View>(R.id.emoji_search_bar_box)?.setOnClickListener {
+            playClickFeedback(); triggerVibration(); openEmojiSearchMode()
+        }
+        view.findViewById<View>(R.id.emoji_search_input)?.setOnClickListener {
+            playClickFeedback(); triggerVibration(); openEmojiSearchMode()
+        }
+
+        val scrollView = view.findViewById<ScrollView>(R.id.emoji_scroll_view)
+        fun scrollToCategory(catName: String) {
+            val targetView = emojiCategoryViews.entries.find { it.key.contains(catName, ignoreCase = true) }?.value
+            if (targetView != null && scrollView != null) {
+                scrollView.post { scrollView.smoothScrollTo(0, targetView.top) }
+            }
+        }
+
+        view.findViewById<View>(R.id.cat_recents)?.setOnClickListener { scrollToCategory("Recentes") }
+        view.findViewById<View>(R.id.cat_smileys)?.setOnClickListener { scrollToCategory("Expressões") }
+        view.findViewById<View>(R.id.cat_people)?.setOnClickListener { scrollToCategory("Pessoas") }
+        view.findViewById<View>(R.id.cat_animals)?.setOnClickListener { scrollToCategory("Natureza") }
+        view.findViewById<View>(R.id.cat_food)?.setOnClickListener { scrollToCategory("Comidas") }
+        view.findViewById<View>(R.id.cat_objects)?.setOnClickListener { scrollToCategory("Símbolos") }
+        view.findViewById<View>(R.id.cat_symbols)?.setOnClickListener { scrollToCategory("Bandeiras") }
+
+        view.findViewById<View>(R.id.btn_emoji_backspace)?.setOnClickListener { handleBackspace() }
+    }
+
+    private fun ensureEmojiGridBuilt() {
+        val view = mainInputView ?: return
+        val emojiListsContainer = view.findViewById<LinearLayout>(R.id.emoji_lists_container) ?: return
         val density = resources.displayMetrics.density
         val displayWidth = resources.displayMetrics.widthPixels
         val itemSize = (44 * density).toInt()
         val columns = (displayWidth / itemSize).coerceIn(6, 8)
         val childWidth = (displayWidth - (20 * density).toInt()) / columns
         val childHeight = (46 * density).toInt()
-        
-        val categoryViews = mutableMapOf<String, android.view.View>()
+        val ctx = currentThemedContext ?: this
+
+        if (isEmojiGridBuilt) {
+            populateRecentEmojisGrid(recentEmojiGrid, ctx, childWidth, childHeight)
+            return
+        }
+
+        isEmojiGridBuilt = true
+        emojiListsContainer.removeAllViews()
+        emojiCategoryViews.clear()
+
+        // 1. Recent Emojis Section
+        val recentTitle = TextView(ctx).apply {
+            text = "Recentes"
+            textSize = 13f
+            setTextColor(Color.GRAY)
+            setPadding(16, 16, 16, 8)
+        }
+        emojiListsContainer.addView(recentTitle)
+        emojiCategoryViews["Recentes"] = recentTitle
+
+        val rGrid = GridLayout(ctx).apply {
+            columnCount = columns
+            useDefaultMargins = false
+        }
+        emojiListsContainer.addView(rGrid)
+        recentEmojiGrid = rGrid
+        populateRecentEmojisGrid(rGrid, ctx, childWidth, childHeight)
+
+        // 2. Categorized Emojis
+        val emojiCategories = linkedMapOf(
+            "Expressões" to listOf(
+                "😀","😃","😄","😁","😆","😅","😂","🤣","🥲","🥹","☺️","😊","😇","🙂","🙃","😉","😌","😍","🥰","😘","😗","😙","😚","😋","😛","😝","😜","🤪","🤨","🧐","🤓","😎","🥸","🤩","🥳","😏","😒","😞","😔","😟","😕","🙁","☹️","😣","😖","😫","😩","🥺","😢","😭","😮‍💨","😤","😠","😡","🤬","🤯","😳","🥵","🥶","😱","😨","😰","😥","😓","🫣","🤗","🫡","🤔","🫢","🤭","🤫","🤥","😶","😶‍🌫️","😐","😑","😬","🫨","🫠","🙄","😯","😦","😧","😮","😲","🥱","😴","🤤","😪","😵","😵‍💫","🫥","🤐","🥴","🤢","🤮","🤧","😷","🤒","🤕","🤑","🤠","😈","👿","👹","👺","🤡","💩","👻","💀","☠️","👽","👾","🤖","🎃","😺","😸","😹","😻","😼","😽","🙀","😿","😾"
+            ),
+            "Pessoas & Gestos" to listOf(
+                "👋","🤚","🖐️","✋","🖖","🫱","🫲","🫳","🫴","🫷","🫸","👌","🤌","🤏","✌️","🤞","🫰","🤟","🤘","🤙","👈","👉","👆","🖕","👇","☝️","👍","👎","✊","👊","🤛","🤜","👏","🙌","🫶","👐","🤲","🤝","🙏","✍️","💅","🤳","💪","🦾","🦿","🦵","🦶","👂","🦻","👃","🧠","🫀","🫁","🦷","🦴","👀","👁️","👅","👄","🫦","👶","👧","🧒","👦","👩","🧑","👨"
+            ),
+            "Animais & Natureza" to listOf(
+                "🐵","🐒","🦍","🦧","🐶","🐕","🦮","🐕‍🦺","🐩","🐺","🦊","🦝","🐱","🐈","🐈‍⬛","🦁","🐯","🐅","🐆","🐴","🫎","🫏","🐎","🦄","🦓","🦌","🦬","🐮","🐂","🐃","🐄","🐷","🐖","🐗","🐽","🐏","🐑","🐐","🐪","🐫","🦙","🦒","🐘","🦣","🦏","🦛","🐭","🐁","🐀","🐹","🐰","🐇","🐿️","🦫","🦔","🦇","🐻","🐻‍❄️","🐨","🐼","🦥","🦦","🦨","🦘","🦡","🐾"
+            ),
+            "Comidas & Bebidas" to listOf(
+                "🍇","🍈","🍉","🍊","🍋","🍌","🍍","🥭","🍎","🍏","🍐","🍑","🍒","🍓","🫐","🥝","🍅","🫒","🥥","🥑","🍆","🥔","🥕","🌽","🌶️","🫑","🥒","🥬","🥦","🧄","🧅","🍄","🥜","🫘","🌰","🍞","🥐","🥖","🫓","🥨","🥯","🥞","🧇","🧀","🍖","🍗","🥩","🥓","🍔","🍟","🍕","🌭","🥪","🌮","🌯","🫔","🥙","🧆","🥚","🍳","🥘","🍲","🫕","🥣","🥗","🍿","🧈","🧂","🥫"
+            ),
+            "Símbolos & Corações" to listOf(
+                "❤️","🧡","💛","💚","💙","🩵","💜","🤎","🖤","🩶","🤍","🩷","💘","💝","💖","💗","💓","💞","💕","💌","💟","💔","❤️‍🔥","❤️‍🩹","💋","💯","💢","💥","💫","💦","💨","🕳️","💣","💬","👁️‍🗨️","🗨️","🗯️","💭","💤","🌍","🌎","🌏","🌐","🗺️","🗾","🧭","🏔️","⛰️","🌋","🗻","🏕️","🏖️","🏜️","🏝️","🏞️","🏟️","🏛️","🏗️","🧱","🪨","🪵"
+            ),
+            "Bandeiras" to listOf(
+                "🏁","🚩","🎌","🏴","🏳️","🏳️‍🌈","🏳️‍⚧️","🏴‍☠️","🇧🇷","🇵🇹","🇺🇸","🇪🇸","🇫🇷","🇩🇪","🇮🇹","🇬🇧","🇯🇵","🇨🇳","🇦🇷","🇨🇦","🇲🇽"
+            )
+        )
 
         for ((category, categoryEmojis) in emojiCategories) {
-            val titleView = android.widget.TextView(this)
-            titleView.text = category
-            titleView.textSize = 14f
-            titleView.setTextColor(android.graphics.Color.GRAY)
-            titleView.setPadding(16, 24, 16, 8)
-            emojiListsContainer?.addView(titleView)
-            categoryViews[category] = titleView
+            val titleView = TextView(ctx).apply {
+                text = category
+                textSize = 13f
+                setTextColor(Color.GRAY)
+                setPadding(16, 20, 16, 8)
+            }
+            emojiListsContainer.addView(titleView)
+            emojiCategoryViews[category] = titleView
 
-            val grid = android.widget.GridLayout(this)
-            grid.columnCount = columns
-            grid.useDefaultMargins = false
-            emojiListsContainer?.addView(grid)
+            val grid = GridLayout(ctx).apply {
+                columnCount = columns
+                useDefaultMargins = false
+            }
+            emojiListsContainer.addView(grid)
 
             for (emoji in categoryEmojis) {
-                val tv = android.widget.TextView(this)
-                tv.text = emoji
-                tv.textSize = 28f
-                tv.gravity = android.view.Gravity.CENTER
-
-                val params = android.widget.GridLayout.LayoutParams()
-                params.width = childWidth
-                params.height = childHeight
-                tv.layoutParams = params
-
-                val typedValue = android.util.TypedValue()
-                (currentThemedContext ?: this).theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, typedValue, true)
-                tv.setBackgroundResource(typedValue.resourceId)
-                tv.isClickable = true
-                tv.isFocusable = true
-                
-                tv.setOnClickListener {
-                    playClickFeedback()
-                    triggerVibration()
-                    localEditCount++
-                    composingBuffer.setLength(0)
-                    val ic = currentInputConnection
-                    ic?.commitText(emoji, 1)
-                    if (::recentEmojiManager.isInitialized) {
-                        recentEmojiManager.recordEmojiUsage(emoji, isIncognitoActive || isPrivateOrPassword(currentInputEditorInfo))
-                    }
-                }
-                grid.addView(tv)
+                grid.addView(createGridEmojiView(ctx, emoji, childWidth, childHeight))
             }
-        }
-        
-        view.findViewById<View>(R.id.btn_close_emoji)?.setOnClickListener {
-            playClickFeedback()
-            emojiRoot.visibility = View.GONE
-            keyboardRoot.visibility = View.VISIBLE
-        }
-
-        view.findViewById<View>(R.id.emoji_search_bar_box)?.setOnClickListener {
-            playClickFeedback()
-            triggerVibration()
-            openEmojiSearchMode()
-        }
-
-        view.findViewById<View>(R.id.emoji_search_input)?.setOnClickListener {
-            playClickFeedback()
-            triggerVibration()
-            openEmojiSearchMode()
-        }
-
-        val scrollView = view.findViewById<android.widget.ScrollView>(R.id.emoji_scroll_view)
-
-        fun scrollToCategory(catName: String) {
-            val targetView = categoryViews.entries.find { it.key.contains(catName, ignoreCase = true) }?.value
-            if (targetView != null && scrollView != null) {
-                scrollView.post {
-                    scrollView.smoothScrollTo(0, targetView.top)
-                }
-            }
-        }
-
-        view.findViewById<View>(R.id.cat_recents)?.setOnClickListener { scrollToCategory("Smileys") }
-        view.findViewById<View>(R.id.cat_smileys)?.setOnClickListener { scrollToCategory("Smileys") }
-        view.findViewById<View>(R.id.cat_people)?.setOnClickListener { scrollToCategory("People") }
-        view.findViewById<View>(R.id.cat_animals)?.setOnClickListener { scrollToCategory("Animals") }
-        view.findViewById<View>(R.id.cat_food)?.setOnClickListener { scrollToCategory("Food") }
-        view.findViewById<View>(R.id.cat_objects)?.setOnClickListener { scrollToCategory("Objects") }
-        view.findViewById<View>(R.id.cat_symbols)?.setOnClickListener { scrollToCategory("Flags") }
-
-        view.findViewById<View>(R.id.btn_emoji_backspace)?.setOnClickListener {
-            handleBackspace()
         }
     }
 
-    private fun setupCommandKeys(view: View) {
-        val shiftKeyRow3 = view.findViewById<FrameLayout>(R.id.key_shift)
-        shiftKeyRow3?.setOnTouchListener { v, event ->
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    handleShiftClick()
-                    v.isPressed = true
-                    v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(35).start()
-                    true
+    private fun populateRecentEmojisGrid(grid: GridLayout?, ctx: Context, childWidth: Int, childHeight: Int) {
+        if (grid == null || !::recentEmojiManager.isInitialized) return
+        grid.removeAllViews()
+        for (emoji in recentEmojiManager.getRecentEmojis()) {
+            grid.addView(createGridEmojiView(ctx, emoji, childWidth, childHeight))
+        }
+    }
+
+    private fun createGridEmojiView(ctx: Context, emoji: String, childWidth: Int, childHeight: Int): TextView {
+        val typedValue = TypedValue()
+        ctx.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, typedValue, true)
+        return TextView(ctx).apply {
+            text = emoji
+            textSize = 27f
+            gravity = Gravity.CENTER
+            layoutParams = GridLayout.LayoutParams().apply {
+                width = childWidth
+                height = childHeight
+            }
+            setBackgroundResource(typedValue.resourceId)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                playClickFeedback()
+                triggerVibration()
+                localEditCount++
+                composingBuffer.setLength(0)
+                currentInputConnection?.commitText(emoji, 1)
+                if (::recentEmojiManager.isInitialized) {
+                    recentEmojiManager.recordEmojiUsage(emoji, isIncognitoActive || isPrivateOrPassword(currentInputEditorInfo))
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    v.isPressed = false
-                    v.animate().scaleX(1.0f).scaleY(1.0f).setDuration(45).start()
-                    true
-                }
-                else -> false
             }
         }
+    }
 
-        val shiftKeyTop = view.findViewById<FrameLayout>(R.id.key_shift_top)
-        shiftText = view.findViewById(R.id.text_shift_top)
-        shiftKeyTop?.setOnTouchListener { v, event ->
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    handleShiftClick()
-                    v.isPressed = true
-                    v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(35).start()
-                    true
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    v.isPressed = false
-                    v.animate().scaleX(1.0f).scaleY(1.0f).setDuration(45).start()
-                    true
-                }
-                else -> false
-            }
-        }
-
-        val backspaceKey = view.findViewById<FrameLayout>(R.id.key_backspace)
-        var backspaceStartX = 0f
-        var isBackspaceSwiping = false
-        var lastDeleteX = 0f
-        // Usando backspaceHandler e backspaceRunnable de nível de serviço com ciclo de vida gerenciado
-
-        backspaceKey?.setOnTouchListener { v, event ->
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    backspaceStartX = event.rawX
-                    isBackspaceSwiping = false
-                    lastDeleteX = backspaceStartX
-                    swipeDeletedAccumulator.setLength(0)
-                    
-                    handleBackspace()
-                    triggerVibration()
-                    v.isPressed = true
-                    
-                    backspaceRunnable = object : Runnable {
-                        override fun run() {
-                            handleBackspace()
-                            triggerVibration()
-                            backspaceHandler.postDelayed(this, 50)
-                        }
-                    }
-                    backspaceHandler.postDelayed(backspaceRunnable!!, 350)
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val deltaX = event.rawX - backspaceStartX
-                    
-                    if (!isBackspaceSwiping && deltaX < -32f) {
-                        isBackspaceSwiping = true
-                        backspaceRunnable?.let { backspaceHandler.removeCallbacks(it) }
-                    }
-                    
-                    if (isBackspaceSwiping) {
-                        // Cancelamento dinâmico: se o usuário deslizar de volta para a direita, restaura tudo!
-                        if (event.rawX > backspaceStartX - 15f && swipeDeletedAccumulator.isNotEmpty()) {
-                            val ic = currentInputConnection
-                            ic?.beginBatchEdit()
-                            localEditCount++
-                            ic?.commitText(swipeDeletedAccumulator.toString(), 1)
-                            ic?.endBatchEdit()
-                            swipeDeletedAccumulator.setLength(0)
-                            isBackspaceSwiping = false
-                            triggerVibration()
-                            return@setOnTouchListener true
-                        }
-
-                        val moveDelta = event.rawX - lastDeleteX
-                        val threshold = -40f
-                        
-                        if (moveDelta < threshold) {
-                            val deleted = deleteWordBeforeCursor()
-                            if (deleted.isNotEmpty()) {
-                                swipeDeletedAccumulator.insert(0, deleted)
-                            }
-                            triggerVibration()
-                            lastDeleteX = event.rawX
-                        } else if (moveDelta > -threshold && event.rawX < backspaceStartX) {
-                            lastDeleteX = event.rawX
-                        }
-                    }
-                    true
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    backspaceRunnable?.let { backspaceHandler.removeCallbacks(it) }
-                    v.isPressed = false
-                    if (isBackspaceSwiping && swipeDeletedAccumulator.isNotEmpty()) {
-                        showUndoDeletePill(swipeDeletedAccumulator.toString())
-                        swipeDeletedAccumulator.setLength(0)
-                    }
-                    true
-                }
-                else -> false
-            }
-        }
-
-        val spaceKey = view.findViewById<TextView>(R.id.key_space)
-        spaceKeyView = spaceKey
-        var spaceStartX = 0f
-        var spaceStartY = 0f
-        var isSpaceSwiping = false
-        var lastCursorMoveX = 0f
-
-        spaceKey?.setOnTouchListener { v, event ->
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    spaceStartX = event.rawX
-                    spaceStartY = event.rawY
-                    isSpaceSwiping = false
-                    lastCursorMoveX = spaceStartX
-                    v.parent?.requestDisallowInterceptTouchEvent(true)
-
-                    triggerVibration()
-                    v.isPressed = true
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val deltaX = event.rawX - spaceStartX
-                    val density = resources.displayMetrics.density
-
-                    if (!isSpaceSwiping && (kotlin.math.abs(deltaX) > 14 * density)) {
-                        isSpaceSwiping = true
-                        spaceKey?.text = "‹  Cursor  ›"
-                        spaceKey?.setBackgroundResource(R.drawable.bg_command_pill_active)
-                    }
-
-                    if (isSpaceSwiping) {
-                        val moveDelta = event.rawX - lastCursorMoveX
-                        val step = 12 * density
-
-                        if (moveDelta > step) {
-                            sendDownUpKeyEvents(android.view.KeyEvent.KEYCODE_DPAD_RIGHT)
-                            lastCursorMoveX = event.rawX
-                            triggerVibration()
-                        } else if (moveDelta < -step) {
-                            sendDownUpKeyEvents(android.view.KeyEvent.KEYCODE_DPAD_LEFT)
-                            lastCursorMoveX = event.rawX
-                            triggerVibration()
-                        }
-                    }
-                    true
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (isSpaceSwiping) {
-                        isSpaceSwiping = false
-                        spaceKey?.text = "Tessera"
-                        val spaceRes = when (prefKeyShape) {
-                            "borderless" -> R.drawable.bg_key_borderless
-                            "pill" -> R.drawable.bg_key_circle
-                            else -> R.drawable.bg_key_sculpted_squircle
-                        }
-                        spaceKey?.setBackgroundResource(spaceRes)
-                        v.isPressed = false
-                        return@setOnTouchListener true
-                    }
-                    if (event.action == MotionEvent.ACTION_UP) {
-                        if (isEmojiSearchMode) {
-                            emojiSearchQuery += " "
-                            updateEmojiSearchUi()
-                            playClickFeedback()
-                            triggerVibration()
-                            v.isPressed = false
-                            return@setOnTouchListener true
-                        }
-                        val ic = currentInputConnection
-                        val editorInfo = currentInputEditorInfo
-                        val lastWord = composingBuffer.toString()
-                        val centerCandidate = suggestion2?.text?.toString()?.trim() ?: ""
-
-                        val textBeforeCursor = ic?.getTextBeforeCursor(50, 0)?.toString() ?: ""
-                        val tokenBeforeCursor = textBeforeCursor.takeLastWhile { !it.isWhitespace() }
-
-                        // Expansão instantânea de Snippets ao teclar espaço
-                        val snippetQuery = when {
-                            lastWord.isNotEmpty() && snippetManager.findExpansion(lastWord) != null -> lastWord
-                            tokenBeforeCursor.isNotEmpty() && snippetManager.findExpansion(tokenBeforeCursor) != null -> tokenBeforeCursor
-                            else -> null
-                        }
-
-                        if (snippetQuery != null) {
-                            val snippetExp = snippetManager.findExpansion(snippetQuery)
-                            if (snippetExp != null) {
-                                val deleteLen = if (tokenBeforeCursor.isNotEmpty()) tokenBeforeCursor.length else snippetQuery.length
-                                ic?.beginBatchEdit()
-                                localEditCount++
-                                ic?.deleteSurroundingText(deleteLen, 0)
-                                ic?.commitText(snippetExp + " ", 1)
-                                ic?.endBatchEdit()
-                                composingBuffer.setLength(0)
-                                lastCommittedWord = null
-                                justCommittedSpace = true
-                                lastAutocorrection = null
-                                playClickFeedback()
-                                triggerVibration()
-                                clearPredictionsUi()
-                                v.isPressed = false
-                                return@setOnTouchListener true
-                            }
-                        }
-
-                        val now = android.os.SystemClock.uptimeMillis()
-                        val doubleSpacePref = prefDoubleSpacePeriod
-                        if (doubleSpacePref && now - lastSpaceTime < 350L && lastWord.isEmpty() && justCommittedSpace) {
-                            ic?.beginBatchEdit()
-                            localEditCount++
-                            ic?.deleteSurroundingText(1, 0)
-                            ic?.commitText(". ", 1)
-                            ic?.endBatchEdit()
-                            setShiftState(true)
-                            lastSpaceTime = 0L
-                            justCommittedSpace = true
-                            lastAutocorrection = null
-                            lastCommittedWord = null
-                            playClickFeedback()
-                            triggerVibration()
-                            v.isPressed = false
-                            return@setOnTouchListener true
-                        }
-                        lastSpaceTime = now
-                        justCommittedSpace = true
-
-                        val directAutocorrect = if (lastWord.length in 2..30) predictionEngine.getTopAutocorrect(lastWord, lastCommittedWord) else null
-                        val candidateToUse = directAutocorrect ?: centerCandidate
-
-                        val doAutocorrect = shouldAutocorrect(editorInfo) &&
-                                lastWord.length in 2..30 &&
-                                candidateToUse.isNotEmpty() &&
-                                !candidateToUse.equals(lastWord, ignoreCase = true) &&
-                                lastWord != lastUndoneWord
-
-                        if (doAutocorrect) {
-                            ic?.beginBatchEdit()
-                            localEditCount++
-                            ic?.deleteSurroundingText(lastWord.length, 0)
-                            ic?.commitText(candidateToUse + " ", 1)
-                            ic?.endBatchEdit()
-                            lastAutocorrection = LastAutocorrection(lastWord, candidateToUse)
-                            
-                            // Aprende transição de bigrama e palavra dinamicamente
-                            if (!isIncognitoActive && isWordLearningEnabled && !isPrivateOrPassword(currentInputEditorInfo)) {
-                                if (lastCommittedWord != null && lastCommittedWord != candidateToUse) {
-                                    predictionEngine.learnBigram(lastCommittedWord!!, candidateToUse)
-                                }
-                                predictionEngine.learnWord(candidateToUse)
-                            }
-                            lastCommittedWord = candidateToUse
-                        } else {
-                            localEditCount++
-                            ic?.commitText(" ", 1)
-                            lastAutocorrection = null
-                            if (lastWord.isNotEmpty()) {
-                                if (!isIncognitoActive && isWordLearningEnabled && !isPrivateOrPassword(currentInputEditorInfo)) {
-                                    if (lastCommittedWord != null && lastCommittedWord != lastWord) {
-                                        predictionEngine.learnBigram(lastCommittedWord!!, lastWord)
-                                    }
-                                    predictionEngine.learnWord(lastWord)
-                                }
-                                lastCommittedWord = lastWord
-                            }
-                        }
-
-                        composingBuffer.setLength(0)
-                        playClickFeedback()
-                        triggerVibration()
-                        scheduleAsyncPrediction("", lastCommittedWord)
-                    }
-                    v.isPressed = false
-                    true
-                }
-                else -> false
-            }
-        }
-
-        val enterKey = view.findViewById<FrameLayout>(R.id.key_enter)
-        enterIcon = view.findViewById<ImageView>(R.id.key_enter_icon)
-        enterKey?.setOnTouchListener { v, event ->
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    handleEnter()
-                    triggerVibration()
-                    v.isPressed = true
-                    v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(35).start()
-                    true
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    v.isPressed = false
-                    v.animate().scaleX(1.0f).scaleY(1.0f).setDuration(45).start()
-                    true
-                }
-                else -> false
-            }
-        }
-
-        val clipboardTopKey = view.findViewById<FrameLayout>(R.id.key_clipboard_top)
+    private fun setupTopCommandBar(view: View) {
+        val clipboardTopKey = view.findViewById<View>(R.id.key_clipboard_top)
         clipboardTopKey?.setOnClickListener {
-            playClickFeedback()
-            triggerVibration()
+            playClickFeedback(isSpecial = true)
+            triggerVibration(isSpecial = true)
             showClipboardHistory()
         }
         clipboardTopKey?.setOnLongClickListener {
@@ -3798,88 +3319,82 @@ class StitchKeyboardService : InputMethodService() {
             true
         }
 
-        val emojiKey = view.findViewById<FrameLayout>(R.id.key_emoji_top)
-        emojiKey?.setOnTouchListener { v, event ->
-            if (event.action == android.view.MotionEvent.ACTION_DOWN) {
-                playClickFeedback()
-                triggerVibration()
-                openEmojiCategories()
-                v.isPressed = true
-                true
-            } else if (event.action == android.view.MotionEvent.ACTION_UP || event.action == android.view.MotionEvent.ACTION_CANCEL) {
-                v.isPressed = false
-                true
-            } else {
-                false
-            }
+        view.findViewById<View>(R.id.key_emoji_top)?.setOnClickListener {
+            playClickFeedback(isSpecial = true)
+            triggerVibration(isSpecial = true)
+            openEmojiCategories()
         }
 
-        val symbolKey = view.findViewById<FrameLayout>(R.id.key_symbol)
-        symbolKey?.setOnTouchListener { v, event ->
-            if (event.action == android.view.MotionEvent.ACTION_DOWN) {
-                playClickFeedback()
-                triggerVibration()
-                isSymbolMode = !isSymbolMode
-                if (!isSymbolMode) {
-                    isExtendedSymbolMode = false
-                }
-                updateKeyLabels()
-                v.isPressed = true
-                v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(35).start()
-                true
-            } else if (event.action == android.view.MotionEvent.ACTION_UP || event.action == android.view.MotionEvent.ACTION_CANCEL) {
-                v.isPressed = false
-                v.animate().scaleX(1.0f).scaleY(1.0f).setDuration(45).start()
-                true
-            } else {
-                false
-            }
-        }
-
-        val micKey = view.findViewById<FrameLayout>(R.id.key_mic_top)
-        micKey?.setOnClickListener {
-            playClickFeedback()
-            triggerVibration()
-            
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                val intent = Intent(this, MainActivity::class.java)
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-                startActivity(intent)
-                Toast.makeText(this, "Conceda a permissão no app", Toast.LENGTH_LONG).show()
-                return@setOnClickListener
-            }
-            
-            keyboardRoot.visibility = View.GONE
-            voiceRoot.visibility = View.VISIBLE
-            voiceText?.text = "Fale agora..."
-            startListening()
-            startWaveAnimation(view.rootView)
+        view.findViewById<View>(R.id.key_mic_top)?.setOnClickListener {
+            playClickFeedback(isSpecial = true)
+            triggerVibration(isSpecial = true)
+            launchVoiceInput(view.rootView)
         }
     }
 
+    private fun launchVoiceInput(rootView: View) {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            val intent = Intent(this, MainActivity::class.java)
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(intent)
+            Toast.makeText(this, "Conceda a permissão de microfone no app", Toast.LENGTH_LONG).show()
+            return
+        }
+
+        if (::keyboardRoot.isInitialized) keyboardRoot.visibility = View.GONE
+        if (::numericRoot.isInitialized) numericRoot.visibility = View.GONE
+        if (::voiceRoot.isInitialized) voiceRoot.visibility = View.VISIBLE
+        voiceText?.text = "Fale agora..."
+        startListening()
+        startWaveAnimation(rootView)
+    }
+
     private fun setupSuggestionBar(view: View) {
-        suggestion1 = view.findViewById<TextView>(R.id.suggestion_1)
-        suggestion2 = view.findViewById<TextView>(R.id.suggestion_2)
-        suggestion3 = view.findViewById<TextView>(R.id.suggestion_3)
-        suggestionContainer = view.findViewById<LinearLayout>(R.id.suggestion_container)
-        clipboardContainer = view.findViewById<LinearLayout>(R.id.clipboard_container)
-        clipboardTextPill = view.findViewById<LinearLayout>(R.id.clipboard_text_pill)
-        clipboardTextLabel = view.findViewById<TextView>(R.id.clipboard_text_label)
-        clipboardImagePill = view.findViewById<LinearLayout>(R.id.clipboard_image_pill)
-        clipboardImageLabel = view.findViewById<TextView>(R.id.clipboard_image_label)
+        suggestion1 = view.findViewById(R.id.suggestion_1)
+        suggestion2 = view.findViewById(R.id.suggestion_2)
+        suggestion3 = view.findViewById(R.id.suggestion_3)
+        suggestionContainer = view.findViewById(R.id.suggestion_container)
+        clipboardContainer = view.findViewById(R.id.clipboard_container)
+        clipboardTextPill = view.findViewById(R.id.clipboard_text_pill)
+        clipboardTextLabel = view.findViewById(R.id.clipboard_text_label)
+        clipboardImagePill = view.findViewById(R.id.clipboard_image_pill)
+        clipboardImageThumb = view.findViewById(R.id.clipboard_image_thumb)
+        clipboardImageIcon = view.findViewById(R.id.clipboard_image_icon)
+        clipboardImageLabel = view.findViewById(R.id.clipboard_image_label)
+        btnDismissClipboardPill = view.findViewById(R.id.btn_dismiss_clipboard_pill)
+
+        val density = resources.displayMetrics.density
+        clipboardImageThumb?.apply {
+            clipToOutline = true
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(v: View, outline: Outline) {
+                    outline.setRoundRect(0, 0, v.width, v.height, 6f * density)
+                }
+            }
+        }
+
         incognitoBadge = view.findViewById(R.id.incognito_badge)
         incognitoIconIndicator = view.findViewById(R.id.incognito_icon_indicator)
         keyAiWandTop = view.findViewById(R.id.key_ai_wand_top)
         keyAiWandStrip = view.findViewById(R.id.key_ai_wand_strip)
         keyAiWandTop?.setOnClickListener { triggerAiWandAction() }
         keyAiWandStrip?.setOnClickListener { triggerAiWandAction() }
-        val plusBtn = view.findViewById<View>(R.id.key_settings_top)
-        plusBtn?.setOnClickListener {
-            playClickFeedback()
-            triggerVibration()
+
+        view.findViewById<View>(R.id.key_settings_top)?.setOnClickListener {
+            playClickFeedback(isSpecial = true)
+            triggerVibration(isSpecial = true)
             val intent = Intent(this, MainActivity::class.java)
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             startActivity(intent)
+        }
+
+        btnDismissClipboardPill?.setOnClickListener {
+            playClickFeedback()
+            dismissedScreenshotKey = lastClipboardImage?.sourceKey
+            lastConsumedClip = lastClipboardText
+            lastClipboardText = null
+            lastClipboardImage = null
+            hideClipboardPill()
         }
 
         clipboardTextPill?.setOnClickListener {
@@ -3919,8 +3434,8 @@ class StitchKeyboardService : InputMethodService() {
         val suggestionClickListener = View.OnClickListener { v ->
             if (v is TextView) {
                 val selectedSuggestion = v.text.toString()
-                if (selectedSuggestion.isEmpty() || selectedSuggestion == "📋 Snippet") return@OnClickListener
-                
+                if (selectedSuggestion.isEmpty() || selectedSuggestion == "📋 Atalho") return@OnClickListener
+
                 if (selectedSuggestion.startsWith("↩ Desfazer")) {
                     val toRestore = lastAiReplacedText ?: lastSwipeDeletedText ?: ""
                     if (toRestore.isNotEmpty()) {
@@ -3942,9 +3457,7 @@ class StitchKeyboardService : InputMethodService() {
                     return@OnClickListener
                 }
 
-                // Modo IA: só intercepta cliques se o banner da IA estiver comprovadamente ativo no layout
                 if (isAiBannerLayoutActive) {
-                    // 1. Botão de fechar/dispensar IA ('✕' no suggestion3) — funciona inclusive durante carregamento
                     if (v == suggestion3 && selectedSuggestion == "✕") {
                         aiWatcherJob?.cancel()
                         aiInfoDismissRunnable?.let { mainHandler.removeCallbacks(it) }
@@ -3956,7 +3469,6 @@ class StitchKeyboardService : InputMethodService() {
 
                     val aiResult = activeAiSuggestion
                     if (aiResult == null) {
-                        // Durante carregamento ("🪄 Revisando texto...") ou confirmação ("✓ Texto já está correto")
                         if (selectedSuggestion.startsWith("✓")) {
                             clearPredictionsUi()
                             triggerVibration()
@@ -3964,14 +3476,13 @@ class StitchKeyboardService : InputMethodService() {
                         return@OnClickListener
                     }
 
-                    // 2. Toque na sugestão da IA (suggestion2)
-                    if (v == suggestion2 && (selectedSuggestion == aiResult.displayLabel || selectedSuggestion == aiResult.suggestionText || isAiBannerLayoutActive)) {
+                    if (v == suggestion2) {
                         if (aiResult.isError || selectedSuggestion.startsWith("⚙️") || selectedSuggestion.startsWith("⚠️")) {
                             playClickFeedback()
                             triggerVibration()
                             try {
-                                val intent = android.content.Intent(this@StitchKeyboardService, com.example.activity.MainActivity::class.java)
-                                intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                val intent = Intent(this@StitchKeyboardService, MainActivity::class.java)
+                                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                 startActivity(intent)
                             } catch (_: Exception) {}
                             clearPredictionsUi()
@@ -3991,7 +3502,6 @@ class StitchKeyboardService : InputMethodService() {
                         var deleteBefore = aiResult.deleteBeforeCount
                         var deleteAfter = aiResult.deleteAfterCount
 
-                        // Localiza dinamicamente a posição exata da frase alvo ao redor do cursor
                         if (target.isNotEmpty() && combined.contains(target)) {
                             val targetIndex = combined.lastIndexOf(target)
                             if (targetIndex >= 0 && targetIndex <= cursorIndex && targetIndex + target.length >= cursorIndex) {
@@ -4029,41 +3539,37 @@ class StitchKeyboardService : InputMethodService() {
                     val deleteLen = if (beforeText.endsWith("@")) 1 else 0
                     ic.beginBatchEdit()
                     localEditCount++
-                    if (deleteLen > 0) {
-                        ic.deleteSurroundingText(deleteLen, 0)
-                    }
-                    ic.commitText(selectedSuggestion + " ", 1)
+                    if (deleteLen > 0) ic.deleteSurroundingText(deleteLen, 0)
+                    ic.commitText("$selectedSuggestion ", 1)
                     ic.endBatchEdit()
                     triggerVibration()
                     playClickFeedback()
                     clearPredictionsUi()
                     return@OnClickListener
                 }
-                
+
                 val ic = currentInputConnection ?: return@OnClickListener
                 val textBefore = ic.getTextBeforeCursor(50, 0)?.toString() ?: ""
                 val tokenBefore = textBefore.takeLastWhile { !it.isWhitespace() }
                 val prefixLen = if (tokenBefore.isNotEmpty()) tokenBefore.length else composingBuffer.length
-
-                // Se a sugestão clicada for um atalho de snippet (ex: "!pix"), usa a expansão completa
                 val expansion = snippetManager.findExpansion(selectedSuggestion) ?: selectedSuggestion
 
                 ic.beginBatchEdit()
-                if (prefixLen > 0) {
-                    ic.deleteSurroundingText(prefixLen, 0)
-                }
+                if (prefixLen > 0) ic.deleteSurroundingText(prefixLen, 0)
                 localEditCount++
-                ic.commitText(expansion + " ", 1)
+                ic.commitText("$expansion ", 1)
                 ic.endBatchEdit()
 
-                // Se NÃO for snippet (palavra comum do dicionário), aprende a transição
-                val isSnippet = snippetManager.findExpansion(selectedSuggestion) != null || 
-                                snippetManager.findExpansion(tokenBefore) != null
+                val isSnippet = snippetManager.findExpansion(selectedSuggestion) != null ||
+                    snippetManager.findExpansion(tokenBefore) != null
                 if (!isSnippet && !isIncognitoActive && isWordLearningEnabled && !isPrivateOrPassword(currentInputEditorInfo)) {
-                    if (lastCommittedWord != null && lastCommittedWord != selectedSuggestion) {
-                        predictionEngine.learnBigram(lastCommittedWord!!, selectedSuggestion)
+                    val prev = lastCommittedWord
+                    scope.launch(Dispatchers.Default) {
+                        if (prev != null && prev != selectedSuggestion) {
+                            predictionEngine.learnBigram(prev, selectedSuggestion)
+                        }
+                        predictionEngine.learnWord(selectedSuggestion)
                     }
-                    predictionEngine.learnWord(selectedSuggestion)
                 }
 
                 lastAutocorrection = null
@@ -4073,6 +3579,7 @@ class StitchKeyboardService : InputMethodService() {
                 justCommittedSpace = true
                 lastCommittedWord = expansion
                 composingBuffer.setLength(0)
+                updateTrieNextMask()
                 playClickFeedback()
                 triggerVibration()
                 clearPredictionsUi()
@@ -4083,14 +3590,6 @@ class StitchKeyboardService : InputMethodService() {
         suggestion1?.setOnClickListener(suggestionClickListener)
         suggestion2?.setOnClickListener(suggestionClickListener)
         suggestion3?.setOnClickListener(suggestionClickListener)
-
-        plusBtn?.setOnClickListener {
-            playClickFeedback()
-            triggerVibration()
-            val intent = android.content.Intent(this, MainActivity::class.java)
-            intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-            startActivity(intent)
-        }
     }
 
     private fun setOneHandedMode(mode: String) {
@@ -4098,6 +3597,10 @@ class StitchKeyboardService : InputMethodService() {
         getSharedPreferences("StitchPrefs", Context.MODE_PRIVATE)
             .edit().putString("PREF_ONE_HANDED_MODE", mode).apply()
         applyOneHandedModeVisuals()
+        planeOffsetCached = false
+        if (::keyboardRoot.isInitialized) {
+            keyboardRoot.post { cachePlaneOffset() }
+        }
     }
 
     private fun applyOneHandedModeVisuals() {
@@ -4129,24 +3632,6 @@ class StitchKeyboardService : InputMethodService() {
             else -> R.drawable.bg_key_action_sculpted
         }
 
-        // 1. Teclas alfabéticas (Q-P, A-L, Z-M, vírgula e ponto)
-        for ((_, kv) in keyViewMap) {
-            kv.setBackgroundResource(keyRes)
-        }
-
-        // 2. Barra de espaço
-        view.findViewById<View>(R.id.key_space)?.setBackgroundResource(keyRes)
-
-        // 3. Linha numérica superior (QWERTY)
-        val numKeyIds = listOf(
-            R.id.num_row_1, R.id.num_row_2, R.id.num_row_3, R.id.num_row_4, R.id.num_row_5,
-            R.id.num_row_6, R.id.num_row_7, R.id.num_row_8, R.id.num_row_9, R.id.num_row_0
-        )
-        for (nid in numKeyIds) {
-            view.findViewById<View>(nid)?.setBackgroundResource(keyRes)
-        }
-
-        // 4. Teclado numérico expandido / keypad
         val keypadNumIds = listOf(
             R.id.num_key_1, R.id.num_key_2, R.id.num_key_3,
             R.id.num_key_4, R.id.num_key_5, R.id.num_key_6,
@@ -4157,12 +3642,8 @@ class StitchKeyboardService : InputMethodService() {
             view.findViewById<View>(knid)?.setBackgroundResource(keyRes)
         }
 
-        // 5. Teclas de comando / ação (Shift, Backspace, 123, Enter, ferramentas)
         val commandIds = listOf(
-            R.id.key_shift, R.id.key_backspace, R.id.key_symbol, R.id.key_enter,
-            R.id.key_ai_wand_top, R.id.key_ai_wand_strip,
-            R.id.key_mic_top, R.id.key_clipboard_top, R.id.key_cursor_top, R.id.key_emoji_top,
-            R.id.key_one_handed_top, R.id.key_settings_top,
+            R.id.key_ai_wand_strip,
             R.id.num_key_clipboard_top, R.id.num_key_mic_top, R.id.num_key_settings_top,
             R.id.num_sym_minus, R.id.num_sym_slash, R.id.num_sym_colon,
             R.id.num_sym_paren_open, R.id.num_sym_paren_close, R.id.num_sym_dollar, R.id.num_sym_percent,
@@ -4176,20 +3657,11 @@ class StitchKeyboardService : InputMethodService() {
         }
     }
 
-    private fun setShiftState(shifted: Boolean, immediate: Boolean = false) {
+    private fun setShiftState(shifted: Boolean) {
         if (isCapsLock) return
         if (isShifted != shifted) {
             isShifted = shifted
-            updateShiftVisuals()
-            if (immediate) {
-                updateKeyLabels()
-            } else {
-                mainHandler.post {
-                    if (::keyboardRoot.isInitialized) {
-                        updateKeyLabels()
-                    }
-                }
-            }
+            syncPlaneShiftState()
         }
     }
 
@@ -4205,8 +3677,6 @@ class StitchKeyboardService : InputMethodService() {
         if (isEmojiSearchMode) {
             emojiSearchQuery += if (isShifted) baseChar.uppercase() else baseChar.lowercase()
             updateEmojiSearchUi()
-            playClickFeedback()
-            triggerVibration()
             return
         }
         val ic = currentInputConnection ?: return
@@ -4215,12 +3685,11 @@ class StitchKeyboardService : InputMethodService() {
         lastClipboardText = null
         hideClipboardPill()
 
-        // Smart punctuation check: attach punctuation to preceding word and follow with space
         if (isPunctuation(baseChar) && justCommittedSpace) {
             ic.beginBatchEdit()
             localEditCount++
             ic.deleteSurroundingText(1, 0)
-            ic.commitText(baseChar + " ", 1)
+            ic.commitText("$baseChar ", 1)
             ic.endBatchEdit()
             composingBuffer.setLength(0)
             justCommittedSpace = true
@@ -4228,26 +3697,27 @@ class StitchKeyboardService : InputMethodService() {
             if (baseChar == "." || baseChar == "?") {
                 setShiftState(true)
             }
-            playClickFeedback()
             scheduleAsyncPrediction("")
             return
         }
 
         justCommittedSpace = false
-        val charToCommit = if (isShifted) baseChar.uppercase() else baseChar.lowercase()
-        
-        localEditCount++
-        // 1. Ação imediata na UI
-        ic.commitText(charToCommit, 1)
-
-        // Se NÃO estiver em Caps Lock, volta para minúscula após 1 caractere
-        if (isShifted && !isCapsLock) {
-            isShifted = false
-            updateShiftVisuals()
-            updateKeyLabels()
+        val charToCommit = if (isShifted && baseChar.length == 1 && baseChar[0].isLetter()) {
+            baseChar.uppercase()
+        } else if (baseChar.length == 1 && baseChar[0].isLetter() && !isShifted) {
+            baseChar.lowercase()
+        } else {
+            baseChar
         }
 
-        // 2. Previsão desacoplada e cancelável via buffer local
+        localEditCount++
+        ic.commitText(charToCommit, 1)
+
+        if (isShifted && !isCapsLock) {
+            isShifted = false
+            syncPlaneShiftState()
+        }
+
         if (charToCommit == "!") {
             if (composingBuffer.isEmpty() || composingBuffer.startsWith("!")) {
                 composingBuffer.append("!")
@@ -4255,13 +3725,7 @@ class StitchKeyboardService : InputMethodService() {
                 composingBuffer.setLength(0)
             }
         } else {
-            var isAllWord = true
-            for (i in 0 until charToCommit.length) {
-                if (!isWordChar(charToCommit[i])) {
-                    isAllWord = false
-                    break
-                }
-            }
+            val isAllWord = charToCommit.isNotEmpty() && charToCommit.all { isWordChar(it) }
             if (isAllWord) {
                 composingBuffer.append(charToCommit)
             } else {
@@ -4272,136 +3736,6 @@ class StitchKeyboardService : InputMethodService() {
             }
         }
         scheduleAsyncPrediction(composingBuffer.toString())
-    }
-
-    private fun handleShiftClick() {
-        val now = android.os.SystemClock.uptimeMillis()
-        if (isSymbolMode) {
-            isExtendedSymbolMode = !isExtendedSymbolMode
-            updateKeyLabels()
-            updateShiftVisuals()
-            playClickFeedback()
-            triggerVibration()
-            return
-        }
-
-        if (now - lastShiftClickTime < 350L) {
-            // Duplo toque detectado: ativa/desativa CAPS LOCK
-            if (isCapsLock) {
-                isCapsLock = false
-                isShifted = false
-            } else {
-                isCapsLock = true
-                isShifted = true
-            }
-        } else {
-            // Toque simples
-            if (isCapsLock) {
-                isCapsLock = false
-                isShifted = false
-            } else {
-                isShifted = !isShifted
-            }
-        }
-        lastShiftClickTime = now
-        updateShiftVisuals()
-        updateKeyLabels()
-        playClickFeedback()
-        triggerVibration()
-    }
-
-    private fun updateShiftVisuals() {
-        if (!::keyboardRoot.isInitialized) return
-        val activeTheme = (currentThemedContext ?: this).theme
-        val glowColor = try {
-            val tv = android.util.TypedValue()
-            activeTheme.resolveAttribute(R.attr.stitchGlowColor, tv, true)
-            tv.data
-        } catch (_: Exception) {
-            android.graphics.Color.parseColor("#38BDF8")
-        }
-        val defaultTextColor = try {
-            val tv = android.util.TypedValue()
-            activeTheme.resolveAttribute(R.attr.stitchTextColor, tv, true)
-            tv.data
-        } catch (_: Exception) {
-            android.graphics.Color.WHITE
-        }
-
-        // Tecla Shift da Linha 3
-        val shiftIcon = keyboardRoot.findViewById<android.widget.ImageView>(R.id.icon_shift)
-        val capsBar = keyboardRoot.findViewById<View>(R.id.shift_caps_lock_bar)
-
-        if (isCapsLock) {
-            shiftIcon?.setColorFilter(glowColor)
-            capsBar?.setBackgroundColor(glowColor)
-            capsBar?.visibility = View.VISIBLE
-        } else if (isShifted) {
-            shiftIcon?.setColorFilter(glowColor)
-            capsBar?.visibility = View.GONE
-        } else {
-            shiftIcon?.setColorFilter(defaultTextColor)
-            capsBar?.visibility = View.GONE
-        }
-
-        // Tecla Shift da Barra Superior
-        if (::shiftText.isInitialized) {
-            if (isSymbolMode) {
-                shiftText.text = if (isExtendedSymbolMode) "?123" else "=\\<"
-                shiftText.setTextColor(defaultTextColor)
-            } else {
-                shiftText.text = if (isCapsLock) "A▲" else if (isShifted) "AA" else "Aa"
-                shiftText.setTextColor(if (isShifted) glowColor else defaultTextColor)
-            }
-        }
-    }
-
-    private fun updateKeyLabels() {
-        val currentMap = if (isSymbolMode) {
-            if (isExtendedSymbolMode) idMapExtendedSymbols else idMapSymbols
-        } else {
-            idMapLetters
-        }
-        alphabetKeys.clear()
-        
-        val inactiveColor = try {
-            val tv = android.util.TypedValue()
-            val activeTheme = (currentThemedContext ?: this).theme
-            activeTheme.resolveAttribute(R.attr.stitchTextInactiveColor, tv, true)
-            tv.data
-        } catch (_: Exception) {
-            Color.argb(128, 255, 255, 255)
-        }
-
-        for ((id, defaultChar) in currentMap) {
-            val keyView = keyViewMap[id] ?: continue
-            val char = getCharForId(id) ?: defaultChar
-            val displayChar = if (isShifted && !isSymbolMode) char.uppercase() else char
-            alphabetKeys[id] = char
-
-            val hint = keyHintsMap[id]
-            val isRedundantNumberHint = prefNumberRow && hint != null && hint.length == 1 && hint[0].isDigit()
-            if (prefKeyHints && !isSymbolMode && hint != null && !isRedundantNumberHint) {
-                val ssb = SpannableStringBuilder()
-                ssb.append(displayChar)
-                val start = ssb.length
-                ssb.append(hint)
-                ssb.setSpan(SuperscriptSpan(), start, ssb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                ssb.setSpan(RelativeSizeSpan(0.46f), start, ssb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                ssb.setSpan(ForegroundColorSpan(inactiveColor), start, ssb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                keyView.text = ssb
-            } else {
-                keyView.text = displayChar
-            }
-        }
-        
-        val symbolKeyText = keyboardRoot.findViewById<TextView>(R.id.text_key_symbol)
-        val symbolLabel = if (isSymbolMode) "ABC" else "123"
-        if (symbolKeyText?.text != symbolLabel) {
-            symbolKeyText?.text = symbolLabel
-        }
-
-        updateShiftVisuals()
     }
 
     private fun handleBackspace() {
@@ -4418,8 +3752,6 @@ class StitchKeyboardService : InputMethodService() {
                 emojiSearchQuery = emojiSearchQuery.dropLast(1)
                 updateEmojiSearchUi()
             }
-            playClickFeedback()
-            triggerVibration()
             return
         }
         val ic = currentInputConnection ?: return
@@ -4441,7 +3773,6 @@ class StitchKeyboardService : InputMethodService() {
 
             composingBuffer.setLength(0)
             composingBuffer.append(autoUndo.originalWord)
-            playClickFeedback()
             scheduleAsyncPrediction(composingBuffer.toString())
             return
         }
@@ -4460,7 +3791,6 @@ class StitchKeyboardService : InputMethodService() {
             ic.commitText("", 1)
             composingBuffer.setLength(0)
         }
-        playClickFeedback()
         scheduleAsyncPrediction(composingBuffer.toString())
     }
 
@@ -4481,12 +3811,8 @@ class StitchKeyboardService : InputMethodService() {
             return ""
         }
         var i = text.length - 1
-        while (i >= 0 && text[i].isWhitespace()) {
-            i--
-        }
-        while (i >= 0 && !text[i].isWhitespace()) {
-            i--
-        }
+        while (i >= 0 && text[i].isWhitespace()) i--
+        while (i >= 0 && !text[i].isWhitespace()) i--
         val deleteCount = text.length - 1 - i
         val deleted = if (deleteCount > 0) text.substring(text.length - deleteCount) else ""
         if (deleteCount > 0) {
@@ -4505,6 +3831,7 @@ class StitchKeyboardService : InputMethodService() {
         updateSuggestionView(suggestion1, "")
         updateSuggestionView(suggestion2, "↩ Desfazer \"$preview\"")
         updateSuggestionView(suggestion3, "")
+        updateTopStripVisibility()
 
         undoDismissRunnable?.let { mainHandler.removeCallbacks(it) }
         undoDismissRunnable = Runnable {
@@ -4513,21 +3840,7 @@ class StitchKeyboardService : InputMethodService() {
                 clearPredictionsUi()
             }
         }
-        mainHandler.postDelayed(undoDismissRunnable!!, 4500)
-    }
-
-    private fun getFlickChar(baseChar: String): String? {
-        val lower = baseChar.lowercase()
-        val mapped = when (lower) {
-            "c" -> "ç"
-            "a" -> "á"
-            "e" -> "é"
-            "i" -> "í"
-            "o" -> "ó"
-            "u" -> "ú"
-            else -> null
-        } ?: return null
-        return if (isShifted) mapped.uppercase() else mapped
+        mainHandler.postDelayed(undoDismissRunnable!!, 4500L)
     }
 
     private fun handleEnter() {
@@ -4542,10 +3855,9 @@ class StitchKeyboardService : InputMethodService() {
             val actionId = editorInfo.actionId
             val imeOptions = editorInfo.imeOptions
             val actionMasked = imeOptions and EditorInfo.IME_MASK_ACTION
-
             if (actionId != 0) {
                 ic.performEditorAction(actionId)
-            } else if (actionMasked != EditorInfo.IME_ACTION_NONE) {
+            } else if (actionMasked != EditorInfo.IME_ACTION_NONE && actionMasked != EditorInfo.IME_ACTION_UNSPECIFIED) {
                 ic.performEditorAction(actionMasked)
             } else {
                 ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
@@ -4555,75 +3867,52 @@ class StitchKeyboardService : InputMethodService() {
             ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
             ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
         }
-        playClickFeedback()
     }
 
-    private fun playClickFeedback() {
+    private fun playClickFeedback(isSpecial: Boolean = false) {
         if (!prefSoundFeedback) return
-        mainHandler.post {
-            try {
-                audioManager?.playSoundEffect(android.media.AudioManager.FX_KEYPRESS_STANDARD)
-            } catch (_: Exception) {}
+        if (::acousticSoundEngine.isInitialized) {
+            acousticSoundEngine.playSound(isSpecialKey = isSpecial)
         }
     }
 
-    private fun showKeyPopup(keyView: View, char: String) {
+    private fun triggerVibration(isSpecial: Boolean = false) {
+        if (!prefHapticFeedback || prefHapticDurationMs <= 0) return
+        if (::hapticEngine.isInitialized) {
+            val anchor = tesseraKeyPlane ?: if (::keyboardRoot.isInitialized) keyboardRoot else null
+            if (isSpecial) hapticEngine.performSpecialKey(anchor) else hapticEngine.performKeyPress(anchor)
+        }
+    }
+
+    private fun showKeyPopupForRect(char: String, visualRect: RectF) {
         if (!prefKeyPopup) return
         if (!::previewPopup.isInitialized || !::previewPopupText.isInitialized) return
+        if (!planeOffsetCached) cachePlaneOffset()
+
         previewPopupText.text = char
         previewPopupText.setTextColor(if (currentTheme == "Light") Color.parseColor("#1C1917") else Color.WHITE)
         previewPopup.background = getPopupBackground(this)
 
-        val (x, y) = keyPositionCache.getOrPut(keyView.id) {
-            keyView.getLocationInWindow(keyLocation)
-            keyboardRoot.getLocationInWindow(rootLocation)
-            Pair((keyLocation[0] - rootLocation[0]).toFloat(), (keyLocation[1] - rootLocation[1]).toFloat())
-        }
-
         val density = resources.displayMetrics.density
         val popupWidth = if (previewPopup.width > 0) previewPopup.width else (54 * density).toInt()
-        val popupHeight = if (previewPopup.height > 0) previewPopup.height else (60 * density).toInt()
+        val popupHeight = if (previewPopup.height > 0) previewPopup.height else (58 * density).toInt()
 
         val rootWidth = if (::keyboardRoot.isInitialized && keyboardRoot.width > 0) keyboardRoot.width else resources.displayMetrics.widthPixels
         val minX = 4 * density
         val maxX = (rootWidth - popupWidth - (4 * density)).toFloat()
-        val targetX = (x + (keyView.width - popupWidth) / 2f).coerceIn(minX, maxX.coerceAtLeast(minX))
+        val x = planeOffsetX + visualRect.left
+        val y = planeOffsetY + visualRect.top
+        val targetX = (x + (visualRect.width() - popupWidth) / 2f).coerceIn(minX, maxX.coerceAtLeast(minX))
 
         previewPopup.translationX = targetX
-        previewPopup.translationY = y - popupHeight - (6 * density)
-
+        previewPopup.translationY = (y - popupHeight - (6 * density)).coerceAtLeast(2 * density)
         previewPopup.alpha = 1f
         previewPopup.visibility = View.VISIBLE
     }
 
     private fun hideKeyPopup() {
-        if (::previewPopup.isInitialized) {
+        if (::previewPopup.isInitialized && previewPopup.visibility != View.GONE) {
             previewPopup.visibility = View.GONE
-        }
-    }
-
-    private fun triggerVibration() {
-        if (!prefHapticFeedback || prefHapticDurationMs <= 0) return
-        try {
-            val vib = vibrator ?: (getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                vib?.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK))
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                vib?.vibrate(
-                    VibrationEffect.createOneShot(
-                        prefHapticDurationMs.toLong().coerceIn(1L, 50L),
-                        VibrationEffect.DEFAULT_AMPLITUDE
-                    )
-                )
-            } else {
-                vibrator?.vibrate(prefHapticDurationMs.toLong().coerceIn(1L, 50L))
-            }
-        } catch (_: Exception) {
-            try {
-                if (::keyboardRoot.isInitialized) {
-                    keyboardRoot.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                }
-            } catch (_: Exception) {}
         }
     }
 
@@ -4646,7 +3935,7 @@ class StitchKeyboardService : InputMethodService() {
                         bar.scaleY = scale.coerceIn(0.4f, 1.8f)
                     }
                 }
-                kotlinx.coroutines.delay(32)
+                delay(32)
             }
             for (bar in bars) {
                 bar?.animate()?.scaleY(1.0f)?.setDuration(150)?.start()
@@ -4658,64 +3947,57 @@ class StitchKeyboardService : InputMethodService() {
         if (speechRecognizer == null) {
             speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
             speechRecognizer?.setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: android.os.Bundle?) {
-                    voiceText?.text = "Ouvindo..."
-                }
+                override fun onReadyForSpeech(params: Bundle?) { voiceText?.text = "Ouvindo..." }
                 override fun onBeginningOfSpeech() {}
                 override fun onRmsChanged(rmsdB: Float) {
                     val scale = 1.0f + (rmsdB / 10f).coerceIn(0f, 1f)
-                    voiceRoot.findViewById<android.view.View>(R.id.voice_pulse_bg)?.animate()?.scaleX(scale)?.scaleY(scale)?.setDuration(50)?.start()
+                    voiceRoot.findViewById<View>(R.id.voice_pulse_bg)?.animate()?.scaleX(scale)?.scaleY(scale)?.setDuration(50)?.start()
                 }
                 override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEndOfSpeech() {
-                    voiceText?.text = "Processando..."
-                }
+                override fun onEndOfSpeech() { voiceText?.text = "Processando..." }
                 override fun onError(error: Int) {
-                    val errorMsg = when(error) {
+                    voiceText?.text = when (error) {
                         SpeechRecognizer.ERROR_NO_MATCH -> "Não entendi"
                         SpeechRecognizer.ERROR_NETWORK -> "Erro de rede"
                         SpeechRecognizer.ERROR_AUDIO -> "Erro de áudio"
                         else -> "Erro: $error"
                     }
-                    voiceText?.text = errorMsg
                     isListening = false
-                    
                     scope.launch(Dispatchers.Main) {
-                        kotlinx.coroutines.delay(1500)
-                        if (!isListening && voiceRoot.visibility == android.view.View.VISIBLE) {
+                        delay(1500)
+                        if (!isListening && voiceRoot.visibility == View.VISIBLE) {
                             stopListening()
-                            voiceRoot.visibility = android.view.View.GONE
-                            keyboardRoot.visibility = android.view.View.VISIBLE
+                            voiceRoot.visibility = View.GONE
+                            keyboardRoot.visibility = View.VISIBLE
                         }
                     }
                 }
-                override fun onResults(results: android.os.Bundle?) {
+                override fun onResults(results: Bundle?) {
                     val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     if (!matches.isNullOrEmpty()) {
                         val text = matches[0]
                         localEditCount++
                         composingBuffer.setLength(0)
-                        currentInputConnection?.commitText(text + " ", 1)
+                        currentInputConnection?.commitText("$text ", 1)
                         voiceText?.text = text
                     }
                     isListening = false
-                    
                     scope.launch(Dispatchers.Main) {
-                        kotlinx.coroutines.delay(1000)
-                        if (!isListening && voiceRoot.visibility == android.view.View.VISIBLE) {
+                        delay(1000)
+                        if (!isListening && voiceRoot.visibility == View.VISIBLE) {
                             stopListening()
-                            voiceRoot.visibility = android.view.View.GONE
-                            keyboardRoot.visibility = android.view.View.VISIBLE
+                            voiceRoot.visibility = View.GONE
+                            keyboardRoot.visibility = View.VISIBLE
                         }
                     }
                 }
-                override fun onPartialResults(partialResults: android.os.Bundle?) {
+                override fun onPartialResults(partialResults: Bundle?) {
                     val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     if (!matches.isNullOrEmpty()) {
                         voiceText?.text = matches[0]
                     }
                 }
-                override fun onEvent(eventType: Int, params: android.os.Bundle?) {}
+                override fun onEvent(eventType: Int, params: Bundle?) {}
             })
         }
 
@@ -4725,15 +4007,15 @@ class StitchKeyboardService : InputMethodService() {
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         }
-        
+
         try {
             speechRecognizer?.startListening(intent)
             isListening = true
             voiceText?.text = "Preparando..."
-        } catch (e: Exception) {
-            android.widget.Toast.makeText(this, "Reconhecimento de voz não disponível", android.widget.Toast.LENGTH_SHORT).show()
-            voiceRoot.visibility = android.view.View.GONE
-            keyboardRoot.visibility = android.view.View.VISIBLE
+        } catch (_: Exception) {
+            Toast.makeText(this, "Reconhecimento de voz não disponível", Toast.LENGTH_SHORT).show()
+            voiceRoot.visibility = View.GONE
+            keyboardRoot.visibility = View.VISIBLE
         }
     }
 
@@ -4741,11 +4023,15 @@ class StitchKeyboardService : InputMethodService() {
         speechRecognizer?.stopListening()
         isListening = false
     }
-    
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode == KeyEvent.KEYCODE_BACK) {
             if (::clipboardHistoryRoot.isInitialized && clipboardHistoryRoot.visibility == View.VISIBLE) {
                 hideClipboardHistory()
+                return true
+            }
+            if (::cursorPadRoot.isInitialized && cursorPadRoot.visibility == View.VISIBLE) {
+                hideCursorPad()
                 return true
             }
             if (::emojiRoot.isInitialized && emojiRoot.visibility == View.VISIBLE) {
@@ -4770,13 +4056,12 @@ class StitchKeyboardService : InputMethodService() {
         clipboardDismissRunnable?.let { mainHandler.removeCallbacks(it) }
         aiUndoDismissRunnable?.let { mainHandler.removeCallbacks(it) }
         aiInfoDismissRunnable?.let { mainHandler.removeCallbacks(it) }
+        undoDismissRunnable?.let { mainHandler.removeCallbacks(it) }
+        clipboardCheckJob?.cancel()
         predictionJob?.cancel()
         aiWatcherJob?.cancel()
         waveJob?.cancel()
         mainHandler.removeCallbacksAndMessages(null)
-        backspaceRunnable?.let { backspaceHandler.removeCallbacks(it) }
-        backspaceRunnable = null
-        backspaceHandler.removeCallbacksAndMessages(null)
         serviceJob.cancel()
         speechRecognizer?.destroy()
         speechRecognizer = null
@@ -4788,207 +4073,40 @@ class StitchKeyboardService : InputMethodService() {
         val gd = GradientDrawable()
         gd.shape = GradientDrawable.RECTANGLE
         val density = context.resources.displayMetrics.density
-        gd.cornerRadius = 16f * density
+        gd.cornerRadius = 18f * density
 
         if (currentTheme == "Light") {
             gd.setColor(Color.parseColor("#FAF7F4EB"))
-            gd.setStroke((1.5f * density).toInt(), Color.parseColor("#DDD8CB"))
+            gd.setStroke((1.2f * density).toInt(), Color.parseColor("#DDD8CB"))
             return gd
         }
 
         when (style) {
             "obsidian" -> {
-                gd.setColor(Color.parseColor("#F20B0F19"))
-                gd.setStroke((1.5f * density).toInt(), Color.parseColor("#334155"))
+                gd.setColor(Color.parseColor("#F512151E"))
+                gd.setStroke((1.2f * density).toInt(), Color.parseColor("#334155"))
             }
             "neon_cyan" -> {
-                gd.setColor(Color.parseColor("#E60B1E2E"))
-                gd.setStroke((1.5f * density).toInt(), Color.parseColor("#00E5FF"))
+                gd.setColor(Color.parseColor("#EE0B1E2E"))
+                gd.setStroke((1.2f * density).toInt(), Color.parseColor("#00E5FF"))
             }
             "emerald" -> {
-                gd.setColor(Color.parseColor("#E609241B"))
-                gd.setStroke((1.5f * density).toInt(), Color.parseColor("#10B981"))
+                gd.setColor(Color.parseColor("#EE09241B"))
+                gd.setStroke((1.2f * density).toInt(), Color.parseColor("#10B981"))
             }
             "purple" -> {
-                gd.setColor(Color.parseColor("#E61E1035"))
-                gd.setStroke((1.5f * density).toInt(), Color.parseColor("#A855F7"))
+                gd.setColor(Color.parseColor("#EE1E1035"))
+                gd.setStroke((1.2f * density).toInt(), Color.parseColor("#A855F7"))
             }
             "amber" -> {
-                gd.setColor(Color.parseColor("#E629160B"))
-                gd.setStroke((1.5f * density).toInt(), Color.parseColor("#F59E0B"))
+                gd.setColor(Color.parseColor("#EE29160B"))
+                gd.setStroke((1.2f * density).toInt(), Color.parseColor("#F59E0B"))
             }
-            else -> { // "dark_glass" default
-                gd.setColor(Color.parseColor("#E61E293B"))
-                gd.setStroke((1.5f * density).toInt(), Color.parseColor("#4038BDF8"))
+            else -> {
+                gd.setColor(Color.parseColor("#F21E232E"))
+                gd.setStroke((1.2f * density).toInt(), Color.parseColor("#38BDF8"))
             }
         }
         return gd
-    }
-
-    private fun showDomainPopup(keyView: View) {
-        if (!keyView.isAttachedToWindow || keyView.windowToken == null) return
-        val domains = listOf("/", ".com", ".br", ".org", ".net", ".io")
-        val context = keyView.context
-        val density = resources.displayMetrics.density
-        val container = LinearLayout(context)
-        container.orientation = LinearLayout.HORIZONTAL
-        container.background = getPopupBackground(context)
-        val padH = (8 * density).toInt()
-        val padV = (6 * density).toInt()
-        container.setPadding(padH, padV, padH, padV)
-
-        val popupWindow = android.widget.PopupWindow(container, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, false)
-        popupWindow.isTouchable = true
-        popupWindow.isOutsideTouchable = true
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            popupWindow.elevation = 16 * density
-        }
-        popupWindow.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
-
-        val itemMargin = (4 * density).toInt()
-        val itemHeight = (48 * density).toInt()
-
-        for (domain in domains) {
-            val tv = TextView(context)
-            tv.text = domain
-            tv.textSize = 15f
-            tv.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            tv.setTextColor(if (currentTheme == "Light") Color.parseColor("#1C1917") else Color.WHITE)
-            tv.gravity = Gravity.CENTER
-            tv.setPadding((14 * density).toInt(), 0, (14 * density).toInt(), 0)
-            tv.setBackgroundResource(R.drawable.bg_popup_key_pill)
-            tv.isClickable = true
-            tv.isFocusable = true
-
-            val lp = LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.WRAP_CONTENT, itemHeight)
-            lp.setMargins(itemMargin, 0, itemMargin, 0)
-            tv.layoutParams = lp
-
-            tv.setOnClickListener {
-                playClickFeedback()
-                triggerVibration()
-                handleCharacterClick(domain)
-                popupWindow.dismiss()
-            }
-            container.addView(tv)
-        }
-
-        container.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
-        val location = IntArray(2)
-        keyView.getLocationInWindow(location)
-
-        val screenWidth = resources.displayMetrics.widthPixels
-        val screenMargin = (8 * density).toInt()
-        val containerWidth = container.measuredWidth
-        val containerHeight = container.measuredHeight
-
-        var popupX = location[0] + (keyView.width / 2) - (containerWidth / 2)
-        if (popupX < screenMargin) {
-            popupX = screenMargin
-        } else if (popupX + containerWidth > screenWidth - screenMargin) {
-            popupX = (screenWidth - screenMargin - containerWidth).coerceAtLeast(screenMargin)
-        }
-        val popupY = location[1] - containerHeight - (10 * density).toInt()
-
-        try {
-            popupWindow.showAtLocation(keyView, Gravity.NO_GRAVITY, popupX, popupY)
-        } catch (_: Exception) {}
-    }
-
-    private fun showAccentsPopup(keyView: View, char: String) {
-        if (!keyView.isAttachedToWindow || keyView.windowToken == null) return
-        if (char == ".") {
-            showDomainPopup(keyView)
-            return
-        }
-        val accentsMap = mapOf(
-            "a" to listOf("a", "á", "à", "ã", "â", "ä"),
-            "e" to listOf("e", "é", "è", "ê", "ë"),
-            "i" to listOf("i", "í", "ì", "î", "ï"),
-            "o" to listOf("o", "ó", "ò", "õ", "ô", "ö"),
-            "u" to listOf("u", "ú", "ù", "û", "ü"),
-            "c" to listOf("c", "ç"),
-            "n" to listOf("n", "ñ")
-        )
-        val baseAccents = accentsMap[char.lowercase()]
-        val hintChar = keyHintsMap[keyView.id]
-
-        if (baseAccents == null) {
-            if (hintChar != null) {
-                playClickFeedback()
-                triggerVibration()
-                handleCharacterClick(hintChar)
-            }
-            return
-        }
-
-        val accents = if (hintChar != null && !baseAccents.contains(hintChar)) baseAccents + hintChar else baseAccents
-        
-        val context = keyView.context
-        val density = resources.displayMetrics.density
-        val container = LinearLayout(context)
-        container.orientation = LinearLayout.HORIZONTAL
-        container.background = getPopupBackground(context)
-        val padH = (8 * density).toInt()
-        val padV = (6 * density).toInt()
-        container.setPadding(padH, padV, padH, padV)
-
-        val popupWindow = android.widget.PopupWindow(container, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, false)
-        popupWindow.isTouchable = true
-        popupWindow.isOutsideTouchable = true
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            popupWindow.elevation = 16 * density
-        }
-        popupWindow.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
-        
-        val itemWidth = (46 * density).toInt()
-        val itemHeight = (54 * density).toInt()
-        val itemMargin = (4 * density).toInt()
-
-        for (accent in accents) {
-            val tv = TextView(context)
-            tv.text = if (isShifted && !isSymbolMode) accent.uppercase() else accent
-            tv.textSize = 24f
-            tv.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            tv.setTextColor(if (currentTheme == "Light") Color.parseColor("#1C1917") else Color.WHITE)
-            tv.gravity = Gravity.CENTER
-            tv.includeFontPadding = true
-            tv.setBackgroundResource(R.drawable.bg_popup_key_pill)
-            tv.isClickable = true
-            tv.isFocusable = true
-            
-            val lp = LinearLayout.LayoutParams(itemWidth, itemHeight)
-            lp.setMargins(itemMargin, 0, itemMargin, 0)
-            tv.layoutParams = lp
-
-            tv.setOnClickListener {
-                playClickFeedback()
-                triggerVibration()
-                handleCharacterClick(tv.text.toString())
-                popupWindow.dismiss()
-            }
-            container.addView(tv)
-        }
-        
-        container.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
-        val location = IntArray(2)
-        keyView.getLocationInWindow(location)
-
-        val screenWidth = resources.displayMetrics.widthPixels
-        val screenMargin = (8 * density).toInt()
-        val containerWidth = container.measuredWidth
-        val containerHeight = container.measuredHeight
-
-        var popupX = location[0] + (keyView.width / 2) - (containerWidth / 2)
-        if (popupX < screenMargin) {
-            popupX = screenMargin
-        } else if (popupX + containerWidth > screenWidth - screenMargin) {
-            popupX = (screenWidth - screenMargin - containerWidth).coerceAtLeast(screenMargin)
-        }
-        val popupY = location[1] - containerHeight - (10 * density).toInt()
-
-        try {
-            popupWindow.showAtLocation(keyView, android.view.Gravity.NO_GRAVITY, popupX, popupY)
-        } catch (_: Exception) {}
     }
 }

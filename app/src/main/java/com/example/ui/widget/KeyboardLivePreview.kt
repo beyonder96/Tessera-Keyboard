@@ -40,6 +40,7 @@ fun KeyboardLivePreview(
     keyHints: Boolean = true,
     scale: Float = 1.0f,
     numberRow: Boolean = false,
+    abnt2Layout: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     // Paleta fiel aos temas XML (themes.xml) e DynamicThemeResolver
@@ -104,7 +105,7 @@ fun KeyboardLivePreview(
             inactive = Color(0xFF7E7291),
             aiPillBg = Color(0xFF241638)
         )
-        else -> HexThemeColors( // Obsidian Dark (Tessera Core)
+        else -> HexThemeColors( // Obsidian Dark
             label = "Obsidian Dark",
             bg = Color(0xFF0E0E12),
             glow = Color(0xFF38BDF8),
@@ -126,12 +127,12 @@ fun KeyboardLivePreview(
     val keyCornerRadius = when (keyShape) {
         "pill" -> 14.dp
         "borderless" -> 8.dp
-        else -> 7.dp
+        else -> 8.dp
     }
     val shapeLabel = when (keyShape) {
         "pill" -> "Circular"
         "borderless" -> "Sem Bordas"
-        else -> "Esculpido"
+        else -> "Suave"
     }
 
     val isBorderless = keyShape == "borderless"
@@ -149,7 +150,6 @@ fun KeyboardLivePreview(
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Barra de status superior do Card de Preview (Estilo Tessera Core)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -177,7 +177,6 @@ fun KeyboardLivePreview(
                 )
             }
 
-            // Toggle para testar visualmente a Barra de Ferramentas vs Barra de IA sem cortes
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
@@ -208,21 +207,21 @@ fun KeyboardLivePreview(
                 .fillMaxWidth()
                 .shadow(
                     elevation = 8.dp,
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(20.dp),
                     ambientColor = Color.Black.copy(alpha = 0.6f),
-                    spotColor = animatedGlow.copy(alpha = 0.25f)
+                    spotColor = animatedGlow.copy(alpha = 0.2f)
                 )
-                .clip(RoundedCornerShape(18.dp))
+                .clip(RoundedCornerShape(20.dp))
                 .background(animatedBg)
                 .border(
                     1.dp,
                     Brush.verticalGradient(
                         listOf(
-                            if (themeName == "Light") Color(0xFFDDD8CB) else Color(0x2EFFFFFF),
-                            if (themeName == "Light") Color(0xFFDDD8CB) else Color(0x0DFFFFFF)
+                            if (themeName == "Light") Color(0xFFDDD8CB) else Color(0x26FFFFFF),
+                            if (themeName == "Light") Color(0xFFDDD8CB) else Color(0x0AFFFFFF)
                         )
                     ),
-                    RoundedCornerShape(18.dp)
+                    RoundedCornerShape(20.dp)
                 )
                 .padding(horizontal = 6.dp, vertical = (8 * safeScale).dp)
         ) {
@@ -230,13 +229,11 @@ fun KeyboardLivePreview(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.5.dp)
             ) {
-                // Barra Superior Contextual (Alterna entre Smart Tools e Recomendação da IA)
                 AnimatedContent(
                     targetState = previewAiBarMode,
                     label = "PreviewTopBarMode"
                 ) { isAiMode ->
                     if (isAiMode) {
-                        // Demonstração exata da barra de recomendação da IA ocupando toda a largura + botão ✕ compacto
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -284,7 +281,7 @@ fun KeyboardLivePreview(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(28.dp)
+                                .height(26.dp)
                                 .padding(horizontal = 2.dp),
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -294,20 +291,13 @@ fun KeyboardLivePreview(
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .fillMaxHeight()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(effectiveActionKeyBg.copy(alpha = if (isBorderless) 0.25f else 0.7f))
-                                        .border(
-                                            0.5.dp,
-                                            if (themeName == "Light") Color(0x18000000) else Color(0x18FFFFFF),
-                                            RoundedCornerShape(8.dp)
-                                        ),
+                                        .fillMaxHeight(),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = icon,
-                                        fontSize = 10.5.sp,
-                                        color = animatedText.copy(alpha = 0.85f)
+                                        fontSize = 11.5.sp,
+                                        color = animatedText.copy(alpha = 0.8f)
                                     )
                                 }
                             }
@@ -315,7 +305,6 @@ fun KeyboardLivePreview(
                     }
                 }
 
-                // Linha Numérica (quando ativada, oculta os hints 1..0 da linha Q..P)
                 if (numberRow) {
                     Row(
                         modifier = Modifier
@@ -340,14 +329,14 @@ fun KeyboardLivePreview(
                     }
                 }
 
-                // Row 1: Q W E R T Y U I O P
+                // Row 1: q w e r t y u i o p
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height((28 * safeScale).dp),
                     horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    val row1 = listOf("Q" to "1", "W" to "2", "E" to "3", "R" to "4", "T" to "5", "Y" to "6", "U" to "7", "I" to "8", "O" to "9", "P" to "0")
+                    val row1 = listOf("q" to "1", "w" to "2", "e" to "3", "r" to "4", "t" to "5", "y" to "6", "u" to "7", "i" to "8", "o" to "9", "p" to "0")
                     row1.forEach { (letter, hint) ->
                         MiniKey(
                             label = letter,
@@ -364,15 +353,21 @@ fun KeyboardLivePreview(
                     }
                 }
 
-                // Row 2: A S D F G H J K L
+                // Row 2: a s d f g h j k l (or + ç in ABNT2)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height((28 * safeScale).dp),
                     horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    Spacer(modifier = Modifier.weight(0.45f))
-                    val row2 = listOf("A" to "@", "S" to "#", "D" to "$", "F" to "%", "G" to "&", "H" to "*", "J" to "-", "K" to "+", "L" to "=")
+                    if (!abnt2Layout) {
+                        Spacer(modifier = Modifier.weight(0.45f))
+                    }
+                    val row2 = if (abnt2Layout) {
+                        listOf("a" to "@", "s" to "#", "d" to "$", "f" to "%", "g" to "&", "h" to "-", "j" to "+", "k" to "(", "l" to ")", "ç" to "=")
+                    } else {
+                        listOf("a" to "@", "s" to "#", "d" to "$", "f" to "%", "g" to "&", "h" to "*", "j" to "-", "k" to "+", "l" to "=")
+                    }
                     row2.forEach { (letter, hint) ->
                         MiniKey(
                             label = letter,
@@ -387,10 +382,12 @@ fun KeyboardLivePreview(
                             isLight = themeName == "Light"
                         )
                     }
-                    Spacer(modifier = Modifier.weight(0.45f))
+                    if (!abnt2Layout) {
+                        Spacer(modifier = Modifier.weight(0.45f))
+                    }
                 }
 
-                // Row 3: Shift Z X C V B N M Backspace
+                // Row 3: Shift z x c v b n m Backspace
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -406,7 +403,7 @@ fun KeyboardLivePreview(
                         isBorderless = isBorderless,
                         isLight = themeName == "Light"
                     )
-                    val row3 = listOf("Z" to "(", "X" to ")", "C" to "/", "V" to "\\", "B" to "'", "N" to "\"", "M" to "?")
+                    val row3 = listOf("z" to "(", "x" to ")", "c" to "/", "v" to "\\", "b" to "'", "n" to "\"", "m" to "?")
                     row3.forEach { (letter, hint) ->
                         MiniKey(
                             label = letter,

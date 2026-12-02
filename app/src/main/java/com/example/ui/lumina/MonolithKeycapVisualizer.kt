@@ -8,7 +8,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -16,7 +15,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -28,15 +26,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.ui.lumina.LuminaTokens.LuminaCyan
 import com.example.ui.lumina.LuminaTokens.LuminaCyanGlow
 import com.example.ui.lumina.LuminaTokens.ObsidianDeepShadow
-import com.example.ui.lumina.LuminaTokens.TextDimTertiary
 import com.example.ui.lumina.LuminaTokens.TextMutedSecondary
 import com.example.ui.lumina.LuminaTokens.TextPureLight
 
 /**
- * Visualizador Hero 3D Isometric Keycap com Dinâmica de Luz Especular e Inclinação Tátil.
+ * Apresentação interativa do ícone do Tessera com inclinação suave ao toque.
  */
 @Composable
 fun MonolithKeycapVisualizer(
@@ -47,7 +43,7 @@ fun MonolithKeycapVisualizer(
     var rawDragY by remember { mutableFloatStateOf(0f) }
 
     val rotX by animateFloatAsState(
-        targetValue = (-rawDragY / 15f).coerceIn(-18f, 18f),
+        targetValue = (-rawDragY / 16f).coerceIn(-16f, 16f),
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessLow
@@ -56,7 +52,7 @@ fun MonolithKeycapVisualizer(
     )
 
     val rotY by animateFloatAsState(
-        targetValue = (rawDragX / 15f).coerceIn(-22f, 22f),
+        targetValue = (rawDragX / 16f).coerceIn(-20f, 20f),
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessLow
@@ -67,49 +63,19 @@ fun MonolithKeycapVisualizer(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = 12.dp),
+            .padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Tag Tecnológica
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color(0x1A38BDF8))
-                .border(1.dp, Color(0x3338BDF8), RoundedCornerShape(12.dp))
-                .padding(horizontal = 10.dp, vertical = 4.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(6.dp)
-                    .clip(CircleShape)
-                    .background(LuminaCyan)
-            )
-            Text(
-                text = "120HZ TACTILE MONOLITH",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    letterSpacing = 1.4.sp,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold
-                ),
-                color = LuminaCyan
-            )
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // Keycap 3D Card com Especular e Interação
         Box(
             modifier = Modifier
-                .size(108.dp)
+                .size(96.dp)
                 .graphicsLayer {
                     rotationX = rotX
                     rotationY = rotY
                     cameraDistance = 14f * density
                 }
                 .shadow(
-                    elevation = 20.dp,
+                    elevation = 16.dp,
                     shape = RoundedCornerShape(26.dp),
                     ambientColor = ObsidianDeepShadow,
                     spotColor = LuminaCyanGlow
@@ -118,24 +84,24 @@ fun MonolithKeycapVisualizer(
                 .background(
                     Brush.radialGradient(
                         colors = listOf(
-                            Color(0xFF252C3D),
-                            Color(0xFF141924),
-                            Color(0xFF0A0D14)
+                            Color(0xFF232836),
+                            Color(0xFF151822),
+                            Color(0xFF0E1016)
                         ),
-                        center = Offset(54f + rotY * 2f, 54f - rotX * 2f),
-                        radius = 120f
+                        center = Offset(48f + rotY * 2f, 48f - rotX * 2f),
+                        radius = 115f
                     )
                 )
                 .border(
-                    1.5.dp,
+                    1.dp,
                     Brush.linearGradient(
                         colors = listOf(
-                            Color(0x80FFFFFF),
-                            Color(0x3338BDF8),
+                            Color(0x40FFFFFF),
+                            Color(0x2238BDF8),
                             Color(0x10000000)
                         ),
                         start = Offset(0f, 0f),
-                        end = Offset(108f, 108f)
+                        end = Offset(96f, 96f)
                     ),
                     RoundedCornerShape(26.dp)
                 )
@@ -158,12 +124,11 @@ fun MonolithKeycapVisualizer(
                 },
             contentAlignment = Alignment.Center
         ) {
-            // Emblema Central
             Image(
                 painter = painterResource(id = R.drawable.ic_tessera_logo),
-                contentDescription = "Tessera Monolith",
+                contentDescription = "Tessera Keyboard",
                 modifier = Modifier
-                    .size(80.dp)
+                    .size(72.dp)
                     .clip(RoundedCornerShape(18.dp))
             )
         }
@@ -171,17 +136,17 @@ fun MonolithKeycapVisualizer(
         Spacer(modifier = Modifier.height(12.dp))
 
         Text(
-            text = "TESSERA",
+            text = "Tessera",
             style = MaterialTheme.typography.titleLarge.copy(
                 fontWeight = FontWeight.Bold,
-                letterSpacing = 3.sp
+                letterSpacing = (-0.2).sp
             ),
             color = TextPureLight
         )
-        Spacer(modifier = Modifier.height(2.dp))
+        Spacer(modifier = Modifier.height(3.dp))
         Text(
-            text = "Engine 120Hz • Precisão Voronoi • Síntese Acústica",
-            style = MaterialTheme.typography.bodySmall,
+            text = "Leve, preciso e feito para o seu ritmo",
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
             color = TextMutedSecondary
         )
     }

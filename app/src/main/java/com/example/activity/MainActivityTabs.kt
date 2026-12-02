@@ -111,23 +111,8 @@ fun TabHeader(title: String, subtitle: String) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 4.dp, bottom = 4.dp)
+            .padding(top = 6.dp, bottom = 4.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Text(
-                text = "TESSERA CORE",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.5.sp
-                ),
-                color = LuminaTokens.TextMutedSecondary
-            )
-        }
-        Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = title,
             style = MaterialTheme.typography.headlineMedium.copy(
@@ -157,6 +142,7 @@ fun TabHomeContent(
     onEnableKeyboardClick: () -> Unit,
     onSelectKeyboardClick: () -> Unit,
     numberRow: Boolean = false,
+    abnt2Layout: Boolean = false,
     updateInfo: AppUpdateInfo? = null,
     onUpdatePillClick: () -> Unit = {}
 ) {
@@ -170,7 +156,7 @@ fun TabHomeContent(
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         TesseraCoreTopBar(
-            subtitleTag = "MONOLITH IME",
+            subtitleTag = "TECLADO",
             updateInfo = updateInfo,
             onUpdatePillClick = onUpdatePillClick
         )
@@ -178,7 +164,7 @@ fun TabHomeContent(
         TesseraHeader()
 
         Column(modifier = Modifier.fillMaxWidth()) {
-            TesseraSectionHeader(title = "STATUS DO SISTEMA")
+            TesseraSectionHeader(title = "STATUS DO TECLADO")
             KeyboardStatusCard(
                 isEnabled = isEnabled,
                 isSelected = isSelected,
@@ -188,12 +174,13 @@ fun TabHomeContent(
         }
 
         Column(modifier = Modifier.fillMaxWidth()) {
-            TesseraSectionHeader(title = "PRÉVIA INTERATIVA DO TECLADO")
+            TesseraSectionHeader(title = "PRÉVIA DO TECLADO")
             KeyboardLivePreview(
                 themeName = keyboardTheme,
                 keyShape = keyShape,
                 keyHints = keyHints,
                 numberRow = numberRow,
+                abnt2Layout = abnt2Layout,
                 scale = keyboardScale.coerceIn(0.85f, 1.25f),
                 modifier = Modifier.fillMaxWidth()
             )
@@ -202,7 +189,7 @@ fun TabHomeContent(
         PlaygroundSection(isEnabled = isEnabled && isSelected)
 
         Text(
-            text = "Tessera Core • Minimalismo Calmo & Latência Zero",
+            text = "Tessera • Feito para digitar com naturalidade",
             style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
             color = LuminaTokens.TextDimTertiary,
             textAlign = TextAlign.Center,
@@ -227,6 +214,8 @@ fun TabTypingContent(
     onKeyPopupChange: (Boolean) -> Unit,
     numberRow: Boolean,
     onNumberRowChange: (Boolean) -> Unit,
+    abnt2Layout: Boolean = false,
+    onAbnt2LayoutChange: (Boolean) -> Unit = {},
     glideTyping: Boolean,
     onGlideTypingChange: (Boolean) -> Unit,
     keyHints: Boolean,
@@ -264,6 +253,8 @@ fun TabTypingContent(
     geminiApiKey: String = "",
     onGeminiApiKeyChange: (String) -> Unit = {}
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -274,18 +265,103 @@ fun TabTypingContent(
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         TabHeader(
-            title = "Digitação & IA",
-            subtitle = "Copiloto inteligente, precisão Voronoi, gestos e resposta sensorial"
+            title = "Digitação & Recursos",
+            subtitle = "Preenchimento automático do Google, gestos, layout e resposta ao toque"
         )
 
-        // CATEGORIA 1: IA PARTICIPATIVA (COPILOTO)
+        // CATEGORIA 0: PREENCHIMENTO AUTOMÁTICO GOOGLE (SENHAS, CARTÕES & OTP)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            val isAutofillActive = remember {
+                try {
+                    val afm = context.getSystemService(android.view.autofill.AutofillManager::class.java)
+                    afm?.hasEnabledAutofillServices() == true
+                } catch (_: Exception) {
+                    false
+                }
+            }
+            Column(modifier = Modifier.fillMaxWidth()) {
+                TesseraSectionHeader(title = "PREENCHIMENTO AUTOMÁTICO DO GOOGLE")
+                TesseraGroupCard {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(LuminaTokens.TesseraIconCircleBg)
+                                    .border(0.5.dp, Color(0x20FFFFFF), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Key,
+                                    contentDescription = "Senhas e Cartões",
+                                    tint = if (isAutofillActive) LuminaTokens.LuminaEmerald else LuminaTokens.LuminaCyan,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (isAutofillActive) "Senhas e Cartões Integrados" else "Ativar Preenchimento do Google",
+                                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
+                                    color = LuminaTokens.TextPureLight
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = "Suas senhas salvas, cartões da Carteira do Google e códigos SMS aparecem na barra superior do teclado.",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.5.sp, lineHeight = 16.sp),
+                                    color = LuminaTokens.TextMutedSecondary
+                                )
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                try {
+                                    val intent = android.content.Intent(android.provider.Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).apply {
+                                        data = android.net.Uri.parse("package:com.google.android.gms")
+                                        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                    context.startActivity(intent)
+                                } catch (_: Exception) {
+                                    try {
+                                        context.startActivity(
+                                            android.content.Intent(android.provider.Settings.ACTION_SETTINGS)
+                                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        )
+                                    } catch (_: Exception) {}
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, LuminaTokens.TesseraCardBorder),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = LuminaTokens.LuminaCyan),
+                            modifier = Modifier.fillMaxWidth().height(38.dp)
+                        ) {
+                            Text(
+                                text = if (isAutofillActive) "Gerenciar Serviço de Preenchimento" else "Escolher Google como Preenchimento",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // CATEGORIA 1: ASSISTENTE DE ESCRITA (IA)
         Column(modifier = Modifier.fillMaxWidth()) {
-            TesseraSectionHeader(title = "IA PARTICIPATIVA & COPILOTO")
+            TesseraSectionHeader(title = "ASSISTENTE DE ESCRITA (IA)")
             TesseraGroupCard {
                 TesseraSwitchRow(
                     icon = Icons.Outlined.AutoAwesome,
-                    title = "Ativar IA Participativa",
-                    subtitle = "Exibe a varinha mágica na barra de ação e suporta tags (@corrigir, @versiculo, @ia)",
+                    title = "Ativar Assistente de IA",
+                    subtitle = "Exibe a varinha mágica na barra e aceita comandos (@corrigir, @versiculo, @ia)",
                     checked = aiParticipative,
                     onCheckedChange = onAiParticipativeChange
                 )
@@ -300,7 +376,7 @@ fun TabTypingContent(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = "Provedor de Processamento",
+                            text = "Provedor de IA",
                             style = MaterialTheme.typography.titleSmall.copy(
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -429,7 +505,6 @@ fun TabTypingContent(
                             )
                         }
 
-                        // Chips visuais dos comandos rápidos
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -469,14 +544,14 @@ fun TabTypingContent(
             }
         }
 
-        // CATEGORIA 2: ENTRADA & AUTOMAÇÕES
+        // CATEGORIA 2: ESCRITA & LAYOUT
         Column(modifier = Modifier.fillMaxWidth()) {
-            TesseraSectionHeader(title = "MOTOR DE ENTRADA & AUTOMAÇÕES")
+            TesseraSectionHeader(title = "ESCRITA & LAYOUT")
             TesseraGroupCard {
                 TesseraSwitchRow(
                     icon = Icons.Outlined.GridView,
-                    title = "Hitboxes Voronoi Inteligentes",
-                    subtitle = "Expande dinamicamente a área de toque para as letras mais prováveis",
+                    title = "Toque Inteligente Adaptativo",
+                    subtitle = "Ajusta automaticamente a área das letras prováveis para reduzir erros de digitação",
                     checked = adaptiveHitboxes,
                     onCheckedChange = onAdaptiveHitboxesChange
                 )
@@ -512,7 +587,7 @@ fun TabTypingContent(
                 TesseraSwitchRow(
                     icon = Icons.Outlined.Title,
                     title = "Primeira Letra Maiúscula",
-                    subtitle = "Capitalização automática no início de frases e períodos",
+                    subtitle = "Capitalização automática no início de frases",
                     checked = autoCap,
                     onCheckedChange = onAutoCapChange
                 )
@@ -521,16 +596,25 @@ fun TabTypingContent(
                 TesseraSwitchRow(
                     icon = Icons.Outlined.Pin,
                     title = "Linha Numérica Superior",
-                    subtitle = "Exibe linha dedicada de 1 a 0 acima do teclado e oculta números duplicados",
+                    subtitle = "Exibe uma linha dedicada de 1 a 0 acima das letras",
                     checked = numberRow,
                     onCheckedChange = onNumberRowChange
                 )
                 TesseraItemDivider(withIconOffset = true)
 
                 TesseraSwitchRow(
+                    icon = Icons.Outlined.Keyboard,
+                    title = "Teclado ABNT2 (com tecla Ç)",
+                    subtitle = "Mostra a tecla Ç ao lado do L; desligado, deslize no C para Ç",
+                    checked = abnt2Layout,
+                    onCheckedChange = onAbnt2LayoutChange
+                )
+                TesseraItemDivider(withIconOffset = true)
+
+                TesseraSwitchRow(
                     icon = Icons.Outlined.Subtitles,
                     title = "Sub-legendas nas Teclas",
-                    subtitle = "Exibe símbolos secundários para acesso rápido por toque longo",
+                    subtitle = "Exibe símbolos secundários no canto superior das teclas",
                     checked = keyHints,
                     onCheckedChange = onKeyHintsChange
                 )
@@ -538,21 +622,21 @@ fun TabTypingContent(
 
                 TesseraSwitchRow(
                     icon = Icons.Outlined.Visibility,
-                    title = "Pré-visualização ao Tocar",
-                    subtitle = "Exibe balão flutuante com a tecla pressionada",
+                    title = "Balão ao Tocar na Tecla",
+                    subtitle = "Mostra a letra ampliada acima do dedo ao digitar",
                     checked = keyPopup,
                     onCheckedChange = onKeyPopupChange
                 )
             }
         }
 
-        // CATEGORIA 3: GESTOS & MÍDIA
+        // CATEGORIA 3: GESTOS & ÁREA DE TRANSFERÊNCIA
         Column(modifier = Modifier.fillMaxWidth()) {
             TesseraSectionHeader(title = "GESTOS & ÁREA DE TRANSFERÊNCIA")
             TesseraGroupCard {
                 TesseraSwitchRow(
                     icon = Icons.Outlined.Gesture,
-                    title = "Digitação por Gestos (Glide)",
+                    title = "Digitação por Deslize",
                     subtitle = "Deslize o dedo continuamente pelas letras para formar palavras",
                     checked = glideTyping,
                     onCheckedChange = onGlideTypingChange
@@ -561,8 +645,8 @@ fun TabTypingContent(
 
                 TesseraSwitchRow(
                     icon = Icons.Outlined.Image,
-                    title = "Sugerir Prints Recentes",
-                    subtitle = "Sugere colar capturas de tela recentes diretamente na barra do teclado",
+                    title = "Sugerir Prints e Imagens",
+                    subtitle = "Exibe miniatura do print na barra e salva imagens recentes no histórico",
                     checked = suggestScreenshots && hasScreenshotPermission,
                     onCheckedChange = { checked ->
                         if (checked && !hasScreenshotPermission) {
@@ -606,8 +690,8 @@ fun TabTypingContent(
 
                 TesseraSwitchRow(
                     icon = Icons.Outlined.KeyboardDoubleArrowUp,
-                    title = "Acentuação Rápida por Deslize (Flick)",
-                    subtitle = "Deslize rápido para cima na tecla para inserir acentos (c ➔ ç, e ➔ é)",
+                    title = "Acento Rápido por Deslize",
+                    subtitle = "Deslize para cima na tecla para inserir acentos (c ➔ ç, e ➔ é)",
                     checked = flickAccents,
                     onCheckedChange = onFlickAccentsChange
                 )
@@ -616,7 +700,7 @@ fun TabTypingContent(
                 TesseraSwitchRow(
                     icon = Icons.Outlined.KeyboardHide,
                     title = "Deslizar para Baixo para Fechar",
-                    subtitle = "Gesto rápido descendente recolhe o teclado imediatamente",
+                    subtitle = "Gesto rápido para baixo recolhe o teclado imediatamente",
                     checked = swipeDownHide,
                     onCheckedChange = onSwipeDownHideChange
                 )
@@ -624,22 +708,22 @@ fun TabTypingContent(
 
                 TesseraSwitchRow(
                     icon = Icons.Outlined.Undo,
-                    title = "Desfazer Exclusões do Backspace",
-                    subtitle = "Exibe pílula para restaurar trechos apagados por deslize no Backspace",
+                    title = "Desfazer ao Apagar Palavras",
+                    subtitle = "Mostra opção para restaurar trechos apagados ao deslizar o Backspace",
                     checked = undoDelete,
                     onCheckedChange = onUndoDeleteChange
                 )
             }
         }
 
-        // CATEGORIA 4: FEEDBACK SENSORIAL & ACÚSTICA
+        // CATEGORIA 4: SOM & VIBRAÇÃO
         Column(modifier = Modifier.fillMaxWidth()) {
-            TesseraSectionHeader(title = "ACÚSTICA & RESPOSTA HÁPTICA")
+            TesseraSectionHeader(title = "SOM & VIBRAÇÃO")
             TesseraGroupCard {
                 TesseraSwitchRow(
                     icon = Icons.Outlined.Vibration,
-                    title = "Resposta Tátil (Vibração)",
-                    subtitle = "Clique háptico mecânico calibrado com primitivas de baixa latência",
+                    title = "Vibração ao Tocar",
+                    subtitle = "Pulso tátil leve e imediato a cada tecla pressionada",
                     checked = hapticFeedback,
                     onCheckedChange = onHapticFeedbackChange
                 )
@@ -647,8 +731,8 @@ fun TabTypingContent(
 
                 TesseraSwitchRow(
                     icon = Icons.Outlined.VolumeUp,
-                    title = "Som ao Tocar (Síntese PCM)",
-                    subtitle = "Motor acústico em tempo real com perfis de switches mecânicos",
+                    title = "Som das Teclas",
+                    subtitle = "Perfis sonoros leves de digitação em tempo real",
                     checked = soundFeedback,
                     onCheckedChange = onSoundFeedbackChange
                 )
@@ -731,16 +815,17 @@ fun TabAppearanceContent(
     popupStyle: String,
     onPopupStyleChange: (String) -> Unit,
     numberRow: Boolean = false,
-    keyHints: Boolean = true
+    keyHints: Boolean = true,
+    abnt2Layout: Boolean = false
 ) {
     val themeSwatches = remember {
         listOf(
-            ThemeSwatchInfo("Dark", "Obsidian Dark", "Charcoal Padrão", Color(0xFF0E0E12), Color(0xFF1B1B22), Color(0xFF38BDF8)),
-            ThemeSwatchInfo("Light", "Journal Light", "Papel Aquecido", Color(0xFFF3EFE6), Color(0xFFFFFFFF), Color(0xFF0284C7)),
+            ThemeSwatchInfo("Dark", "Obsidian Dark", "Escuro Padrão", Color(0xFF0E0E12), Color(0xFF1B1B22), Color(0xFF38BDF8)),
+            ThemeSwatchInfo("Light", "Journal Light", "Claro Quente", Color(0xFFF3EFE6), Color(0xFFFFFFFF), Color(0xFF0284C7)),
             ThemeSwatchInfo("Amoled", "Pure AMOLED", "Preto Absoluto", Color(0xFF000000), Color(0xFF121215), Color(0xFF38BDF8)),
-            ThemeSwatchInfo("Cyberpunk", "Cyberpunk", "Neon High-Tech", Color(0xFF090614), Color(0xFF150E2A), Color(0xFF00F0FF)),
-            ThemeSwatchInfo("Nord", "Nord Frost", "Ardósia Ártica", Color(0xFF242933), Color(0xFF2E3440), Color(0xFF88C0D0)),
-            ThemeSwatchInfo("Monet", "Material You", "Tons Dinâmicos", Color(0xFF191C1E), Color(0xFF23272B), Color(0xFFA8C7FA)),
+            ThemeSwatchInfo("Cyberpunk", "Cyberpunk", "Neon", Color(0xFF090614), Color(0xFF150E2A), Color(0xFF00F0FF)),
+            ThemeSwatchInfo("Nord", "Nord Frost", "Azul Polar", Color(0xFF242933), Color(0xFF2E3440), Color(0xFF88C0D0)),
+            ThemeSwatchInfo("Monet", "Material You", "Cores do Sistema", Color(0xFF191C1E), Color(0xFF23272B), Color(0xFFA8C7FA)),
             ThemeSwatchInfo("Incognito", "Stealth 🕵", "Modo Anônimo", Color(0xFF0D0B12), Color(0xFF171321), Color(0xFFA855F7))
         )
     }
@@ -756,7 +841,7 @@ fun TabAppearanceContent(
     ) {
         TabHeader(
             title = "Aparência",
-            subtitle = "Paletas editoriais Tessera Core, geometria e escala das teclas"
+            subtitle = "Cores, formato das teclas e tamanho ideal para suas mãos"
         )
 
         KeyboardLivePreview(
@@ -764,6 +849,7 @@ fun TabAppearanceContent(
             keyShape = keyShape,
             keyHints = keyHints,
             numberRow = numberRow,
+            abnt2Layout = abnt2Layout,
             scale = keyboardScale.coerceIn(0.85f, 1.25f),
             modifier = Modifier.fillMaxWidth()
         )
@@ -861,9 +947,9 @@ fun TabAppearanceContent(
             }
         }
 
-        // GEOMETRIA E PROPORÇÕES
+        // FORMATO E PROPORÇÕES
         Column(modifier = Modifier.fillMaxWidth()) {
-            TesseraSectionHeader(title = "GEOMETRIA, ESCALA & RASTRO")
+            TesseraSectionHeader(title = "FORMATO, ALTURA & RASTRO")
             TesseraGroupCard {
                 Column(
                     modifier = Modifier.padding(18.dp),
@@ -872,19 +958,19 @@ fun TabAppearanceContent(
                     // 1. Formato das Teclas (Segmented Control)
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = "Geometria das Teclas",
+                            text = "Formato das Teclas",
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = LuminaTokens.TextPureLight
                         )
                         Text(
-                            text = "Contorno e esculpido das teclas no teclado:",
+                            text = "Escolha o estilo visual das teclas:",
                             style = MaterialTheme.typography.bodySmall,
                             color = LuminaTokens.TextMutedSecondary
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         TesseraSegmentedControl(
                             options = listOf(
-                                "squircle" to "Esculpido",
+                                "squircle" to "Suave",
                                 "pill" to "Circular",
                                 "borderless" to "Sem Bordas"
                             ),
@@ -903,7 +989,7 @@ fun TabAppearanceContent(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Escala Vertical do Teclado",
+                                text = "Altura do Teclado",
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = LuminaTokens.TextPureLight
                             )

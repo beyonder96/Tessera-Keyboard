@@ -264,10 +264,18 @@ class PredictionEngine(
         if (clean.length in 2..30 && clean.all { it.isLetter() }) {
             // Insere na árvore em memória na sessão sem persistir no dicionário manual do usuário
             trie.insert(clean, frequency = 200)
+            val normLearned = TrieDictionary.normalizeFast(clean)
             synchronized(predictionCache) {
-                predictionCache.clear()
+                val it = predictionCache.entries.iterator()
+                while (it.hasNext()) {
+                    val key = it.next().key
+                    val typedPart = key.substringAfter('|')
+                    val normTyped = TrieDictionary.normalizeFast(typedPart)
+                    if (normTyped.isNotEmpty() && normLearned.startsWith(normTyped)) {
+                        it.remove()
+                    }
+                }
             }
-            prewarmPredictions()
         }
     }
 

@@ -165,6 +165,7 @@ fun TesseraDashboardContainer(
     var autoCap by remember { mutableStateOf(try { prefs.getBoolean("PREF_AUTO_CAP", true) } catch (_: Exception) { true }) }
     var keyPopup by remember { mutableStateOf(try { prefs.getBoolean("PREF_KEY_POPUP", true) } catch (_: Exception) { true }) }
     var numberRow by remember { mutableStateOf(try { prefs.getBoolean("PREF_NUMBER_ROW", false) } catch (_: Exception) { false }) }
+    var abnt2Layout by remember { mutableStateOf(try { prefs.getBoolean("PREF_ABNT2_LAYOUT", false) } catch (_: Exception) { false }) }
     var glideTyping by remember { mutableStateOf(try { prefs.getBoolean("PREF_GLIDE_TYPING", true) } catch (_: Exception) { true }) }
 
     // Preferências de Feedback
@@ -206,16 +207,24 @@ fun TesseraDashboardContainer(
         hasMicPermission = granted
     }
 
-    // Permissão de fotos/prints recentes (capturas de tela)
-    val screenshotPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        Manifest.permission.READ_MEDIA_IMAGES
-    } else {
-        Manifest.permission.READ_EXTERNAL_STORAGE
+    fun checkScreenshotPerm(): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
+            } else {
+                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+            }
+        } catch (_: Exception) {
+            false
+        }
     }
-    var hasScreenshotPermission by remember {
-        mutableStateOf(try { ContextCompat.checkSelfPermission(context, screenshotPermission) == PackageManager.PERMISSION_GRANTED } catch (_: Exception) { false })
-    }
-    val screenshotPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+
+    var hasScreenshotPermission by remember { mutableStateOf(checkScreenshotPerm()) }
+    val screenshotPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        val granted = checkScreenshotPerm()
         hasScreenshotPermission = granted
         if (granted) {
             Toast.makeText(context, "Permissão concedida! Prints aparecerão no teclado.", Toast.LENGTH_SHORT).show()
@@ -231,7 +240,7 @@ fun TesseraDashboardContainer(
     var groqApiKey by remember { mutableStateOf(try { prefs.getString("PREF_GROQ_API_KEY", "") ?: "" } catch (_: Exception) { "" }) }
     var geminiApiKey by remember { mutableStateOf(try { prefs.getString("PREF_GEMINI_API_KEY", "") ?: "" } catch (_: Exception) { "" }) }
 
-    // Atualização OTA via GitHub Releases (Tessera Core Update Pill)
+    // Atualização OTA via GitHub Releases
     var updateInfo by remember { mutableStateOf<com.example.update.AppUpdateInfo?>(null) }
     var showUpdateDialog by remember { mutableStateOf(false) }
 
@@ -244,19 +253,32 @@ fun TesseraDashboardContainer(
         } catch (_: Exception) {}
     }
 
-    // Polling contínuo de status com delay suave
-    LaunchedEffect(Unit) {
-        delay(200) // Simula carregamento suave inicial (Loading State)
-        isLoading = false
-        while (true) {
-            try {
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
                 isEnabled = isKeyboardEnabled(context)
                 isSelected = isKeyboardSelected(context)
-                hasScreenshotPermission = ContextCompat.checkSelfPermission(context, screenshotPermission) == PackageManager.PERMISSION_GRANTED
+                hasScreenshotPermission = checkScreenshotPerm()
                 hasMicPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-            } catch (_: Exception) {
             }
-            delay(1000)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Verifica status apenas até o onboarding ficar completo (sem loop infinito em segundo plano)
+    LaunchedEffect(Unit) {
+        delay(120)
+        isEnabled = isKeyboardEnabled(context)
+        isSelected = isKeyboardSelected(context)
+        hasScreenshotPermission = checkScreenshotPerm()
+        hasMicPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        isLoading = false
+        while (!isEnabled || !isSelected) {
+            delay(850)
+            isEnabled = isKeyboardEnabled(context)
+            isSelected = isKeyboardSelected(context)
         }
     }
 
@@ -315,6 +337,11 @@ fun TesseraDashboardContainer(
                     numberRow = it
                     prefs.edit().putBoolean("PREF_NUMBER_ROW", it).apply()
                 },
+                abnt2Layout = abnt2Layout,
+                onAbnt2LayoutChange = {
+                    abnt2Layout = it
+                    prefs.edit().putBoolean("PREF_ABNT2_LAYOUT", it).apply()
+                },
                 glideTyping = glideTyping,
                 onGlideTypingChange = {
                     glideTyping = it
@@ -327,7 +354,14 @@ fun TesseraDashboardContainer(
                 },
                 hasScreenshotPermission = hasScreenshotPermission,
                 onRequestScreenshotPermission = {
-                    screenshotPermissionLauncher.launch(screenshotPermission)
+                    val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        arrayOf(Manifest.permission.READ_MEDIA_IMAGES)
+                    } else {
+                        arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+                    }
+                    screenshotPermissionLauncher.launch(perms)
                 },
                 flickAccents = flickAccents,
                 onFlickAccentsChange = {
@@ -502,6 +536,8 @@ fun TesseraDashboardContent(
     onKeyPopupChange: (Boolean) -> Unit,
     numberRow: Boolean,
     onNumberRowChange: (Boolean) -> Unit,
+    abnt2Layout: Boolean = false,
+    onAbnt2LayoutChange: (Boolean) -> Unit = {},
     glideTyping: Boolean,
     onGlideTypingChange: (Boolean) -> Unit,
     suggestScreenshots: Boolean,
@@ -591,6 +627,7 @@ fun TesseraDashboardContent(
                     keyShape = keyShape,
                     keyHints = keyHints,
                     numberRow = numberRow,
+                    abnt2Layout = abnt2Layout,
                     keyboardScale = keyboardScale,
                     isEnabled = isEnabled,
                     isSelected = isSelected,
@@ -612,6 +649,8 @@ fun TesseraDashboardContent(
                     onKeyPopupChange = onKeyPopupChange,
                     numberRow = numberRow,
                     onNumberRowChange = onNumberRowChange,
+                    abnt2Layout = abnt2Layout,
+                    onAbnt2LayoutChange = onAbnt2LayoutChange,
                     glideTyping = glideTyping,
                     onGlideTypingChange = onGlideTypingChange,
                     keyHints = keyHints,
@@ -661,7 +700,8 @@ fun TesseraDashboardContent(
                     popupStyle = popupStyle,
                     onPopupStyleChange = onPopupStyleChange,
                     numberRow = numberRow,
-                    keyHints = keyHints
+                    keyHints = keyHints,
+                    abnt2Layout = abnt2Layout
                 )
                 else -> TabDictionaryContent(
                     snippets = snippets,
@@ -726,19 +766,19 @@ fun KeyboardStatusCard(
     val (statusTitle, statusDesc, statusColor, isReady) = when {
         !isEnabled -> Quadruple(
             "Teclado Desativado",
-            "Habilite o Tessera nas configurações do Android para começar.",
+            "Ative o Tessera nas configurações do Android para começar.",
             LuminaTokens.LuminaCrimson,
             false
         )
         !isSelected -> Quadruple(
-            "Aguardando Seleção",
-            "O Tessera está habilitado, mas outro método de entrada está ativo.",
+            "Falta apenas selecionar",
+            "O Tessera já está ativado, agora escolha-o como seu teclado principal.",
             LuminaTokens.LuminaAmber,
             false
         )
         else -> Quadruple(
-            "Tessera Ativo & Pronto",
-            "Motor 120Hz, precisão Voronoi e IA Participativa operacionais.",
+            "Pronto para usar",
+            "Digitação fluida, preenchimento automático e privacidade ativa.",
             LuminaTokens.LuminaEmerald,
             true
         )
@@ -831,7 +871,7 @@ fun KeyboardStatusCard(
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
                             Text(
-                                text = "IME PADRÃO",
+                                text = "TECLADO ATIVO",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
@@ -1286,11 +1326,11 @@ fun WordChip(
 fun PlaygroundSection(isEnabled: Boolean) {
     val challengePhrases = remember {
         listOf(
-            "O teclado Tessera foi concebido para máxima eficiência e precisão.",
-            "A tecnologia eleva a produtividade humana com fluidez e velocidade.",
-            "O rápido morcego marrom salta sobre o cão preguiçoso no jardim.",
-            "Digitação silenciosa e ágil com física de toque de altíssima latência.",
-            "Escrever mensagens com clareza transforma nossa comunicação diária."
+            "O teclado Tessera foi feito para digitar com leveza e precisão.",
+            "A tecnologia ajuda nossa comunicação quando responde no ritmo natural.",
+            "Um rápido morcego marrom salta sobre o cão preguiçoso no jardim.",
+            "Digitação silenciosa e ágil com resposta imediata ao toque.",
+            "Escrever mensagens com clareza transforma nosso dia a dia."
         )
     }
 
@@ -1323,9 +1363,9 @@ fun PlaygroundSection(isEnabled: Boolean) {
         }
     }
 
-    SectionCard(title = "Laboratório de Digitação & Benchmark") {
+    SectionCard(title = "Teste sua Digitação") {
         Text(
-            text = "Teste a física tátil, a precisão Voronoi e meça seu WPM em tempo real:",
+            text = "Experimente a resposta das teclas e acompanhe sua velocidade:",
             style = MaterialTheme.typography.bodyMedium,
             color = Slate400
         )
