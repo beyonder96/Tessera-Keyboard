@@ -209,10 +209,7 @@ fun TesseraDashboardContainer(
 
     fun checkScreenshotPerm(): Boolean {
         return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
-                    ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
             } else {
                 ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
@@ -222,18 +219,45 @@ fun TesseraDashboardContainer(
         }
     }
 
+    fun checkPartialScreenshotPerm(): Boolean {
+        return try {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                !checkScreenshotPerm() &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     var hasScreenshotPermission by remember { mutableStateOf(checkScreenshotPerm()) }
+    var hasPartialScreenshotPermission by remember { mutableStateOf(checkPartialScreenshotPerm()) }
     val screenshotPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         val granted = checkScreenshotPerm()
         hasScreenshotPermission = granted
+        hasPartialScreenshotPermission = checkPartialScreenshotPerm()
         if (granted) {
             Toast.makeText(context, "Permissão concedida! Prints aparecerão no teclado.", Toast.LENGTH_SHORT).show()
+        } else if (hasPartialScreenshotPermission) {
+            Toast.makeText(context, "Escolha 'Permitir tudo' para detectar novos prints automaticamente.", Toast.LENGTH_LONG).show()
         }
     }
     var suggestScreenshots by remember { mutableStateOf(try { prefs.getBoolean("PREF_SUGGEST_SCREENSHOTS", true) } catch (_: Exception) { true }) }
     var flickAccents by remember { mutableStateOf(try { prefs.getBoolean("PREF_FLICK_ACCENTS", true) } catch (_: Exception) { true }) }
     var swipeDownHide by remember { mutableStateOf(try { prefs.getBoolean("PREF_SWIPE_DOWN_HIDE", true) } catch (_: Exception) { true }) }
     var undoDelete by remember { mutableStateOf(try { prefs.getBoolean("PREF_UNDO_DELETE", true) } catch (_: Exception) { true }) }
+    var ghostTyping by remember { mutableStateOf(try { prefs.getBoolean("PREF_GHOST_TYPING", false) } catch (_: Exception) { false }) }
+    var enterNewline by remember { mutableStateOf(try { prefs.getBoolean("PREF_ENTER_NEWLINE", false) } catch (_: Exception) { false }) }
+    var adaptiveAiEvolution by remember { mutableStateOf(try { prefs.getBoolean("PREF_ADAPTIVE_AI_EVOLUTION", true) } catch (_: Exception) { true }) }
+    var adaptiveStatsSummary by remember {
+        mutableStateOf(
+            try {
+                val s = dictManager.adaptationManager.getStatsSummary()
+                "${s.learnedWordsCount} palavras • ${s.bigramsCount + s.trigramsCount} sequências • ${s.calibratedKeysCount} teclas calibradas"
+            } catch (_: Exception) {
+                "Aprendizado adaptativo local"
+            }
+        )
+    }
     var aiParticipative by remember { mutableStateOf(try { prefs.getBoolean("PREF_AI_PARTICIPATIVE", true) } catch (_: Exception) { true }) }
     var aiPassiveContinuous by remember { mutableStateOf(try { prefs.getBoolean("PREF_AI_PASSIVE_CONTINUOUS", false) } catch (_: Exception) { false }) }
     var aiProvider by remember { mutableStateOf(try { prefs.getString("PREF_AI_PROVIDER", "groq") ?: "groq" } catch (_: Exception) { "groq" }) }
@@ -260,7 +284,14 @@ fun TesseraDashboardContainer(
                 isEnabled = isKeyboardEnabled(context)
                 isSelected = isKeyboardSelected(context)
                 hasScreenshotPermission = checkScreenshotPerm()
+                hasPartialScreenshotPermission = checkPartialScreenshotPerm()
                 hasMicPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                adaptiveStatsSummary = try {
+                    val s = dictManager.adaptationManager.getStatsSummary()
+                    "${s.learnedWordsCount} palavras • ${s.bigramsCount + s.trigramsCount} sequências • ${s.calibratedKeysCount} teclas calibradas"
+                } catch (_: Exception) {
+                    adaptiveStatsSummary
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -273,6 +304,7 @@ fun TesseraDashboardContainer(
         isEnabled = isKeyboardEnabled(context)
         isSelected = isKeyboardSelected(context)
         hasScreenshotPermission = checkScreenshotPerm()
+        hasPartialScreenshotPermission = checkPartialScreenshotPerm()
         hasMicPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         isLoading = false
         while (!isEnabled || !isSelected) {
@@ -353,6 +385,7 @@ fun TesseraDashboardContainer(
                     prefs.edit().putBoolean("PREF_SUGGEST_SCREENSHOTS", it).apply()
                 },
                 hasScreenshotPermission = hasScreenshotPermission,
+                hasPartialScreenshotPermission = hasPartialScreenshotPermission,
                 onRequestScreenshotPermission = {
                     val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                         arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
@@ -382,6 +415,21 @@ fun TesseraDashboardContainer(
                 onAdaptiveHitboxesChange = {
                     adaptiveHitboxes = it
                     prefs.edit().putBoolean("PREF_ADAPTIVE_HITBOXES", it).apply()
+                },
+                ghostTyping = ghostTyping,
+                onGhostTypingChange = {
+                    ghostTyping = it
+                    prefs.edit().putBoolean("PREF_GHOST_TYPING", it).apply()
+                },
+                enterNewline = enterNewline,
+                onEnterNewlineChange = {
+                    enterNewline = it
+                    prefs.edit().putBoolean("PREF_ENTER_NEWLINE", it).apply()
+                },
+                adaptiveAiEvolution = adaptiveAiEvolution,
+                onAdaptiveAiEvolutionChange = {
+                    adaptiveAiEvolution = it
+                    prefs.edit().putBoolean("PREF_ADAPTIVE_AI_EVOLUTION", it).apply()
                 },
                 aiParticipative = aiParticipative,
                 onAiParticipativeChange = {
@@ -494,6 +542,13 @@ fun TesseraDashboardContainer(
                     dictManager.clearManualWords()
                     learnedWords = emptyList()
                 },
+                adaptiveStatsSummary = adaptiveStatsSummary,
+                onClearAdaptiveLearning = {
+                    dictManager.clearAdaptiveLearning()
+                    val s = dictManager.adaptationManager.getStatsSummary()
+                    adaptiveStatsSummary = "${s.learnedWordsCount} palavras • ${s.bigramsCount + s.trigramsCount} sequências • ${s.calibratedKeysCount} teclas calibradas"
+                    Toast.makeText(context, "Aprendizado adaptativo limpo!", Toast.LENGTH_SHORT).show()
+                },
                 onEnableKeyboardClick = {
                     try {
                         val intent = Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)
@@ -543,6 +598,7 @@ fun TesseraDashboardContent(
     suggestScreenshots: Boolean,
     onSuggestScreenshotsChange: (Boolean) -> Unit,
     hasScreenshotPermission: Boolean,
+    hasPartialScreenshotPermission: Boolean = false,
     onRequestScreenshotPermission: () -> Unit,
     flickAccents: Boolean,
     onFlickAccentsChange: (Boolean) -> Unit,
@@ -552,6 +608,12 @@ fun TesseraDashboardContent(
     onUndoDeleteChange: (Boolean) -> Unit,
     adaptiveHitboxes: Boolean = true,
     onAdaptiveHitboxesChange: (Boolean) -> Unit = {},
+    ghostTyping: Boolean = false,
+    onGhostTypingChange: (Boolean) -> Unit = {},
+    enterNewline: Boolean = false,
+    onEnterNewlineChange: (Boolean) -> Unit = {},
+    adaptiveAiEvolution: Boolean = true,
+    onAdaptiveAiEvolutionChange: (Boolean) -> Unit = {},
     aiParticipative: Boolean = true,
     onAiParticipativeChange: (Boolean) -> Unit = {},
     aiPassiveContinuous: Boolean = false,
@@ -591,6 +653,8 @@ fun TesseraDashboardContent(
     onAddWord: (String) -> Unit,
     onRemoveWord: (String) -> Unit,
     onClearWords: () -> Unit,
+    adaptiveStatsSummary: String = "",
+    onClearAdaptiveLearning: () -> Unit = {},
     onEnableKeyboardClick: () -> Unit,
     onSelectKeyboardClick: () -> Unit
 ) {
@@ -657,6 +721,7 @@ fun TesseraDashboardContent(
                     onKeyHintsChange = onKeyHintsChange,
                     suggestScreenshots = suggestScreenshots,
                     hasScreenshotPermission = hasScreenshotPermission,
+                    hasPartialScreenshotPermission = hasPartialScreenshotPermission,
                     onRequestScreenshotPermission = onRequestScreenshotPermission,
                     onSuggestScreenshotsChange = onSuggestScreenshotsChange,
                     flickAccents = flickAccents,
@@ -677,6 +742,12 @@ fun TesseraDashboardContent(
                     onSoundProfileChange = onSoundProfileChange,
                     adaptiveHitboxes = adaptiveHitboxes,
                     onAdaptiveHitboxesChange = onAdaptiveHitboxesChange,
+                    ghostTyping = ghostTyping,
+                    onGhostTypingChange = onGhostTypingChange,
+                    enterNewline = enterNewline,
+                    onEnterNewlineChange = onEnterNewlineChange,
+                    adaptiveAiEvolution = adaptiveAiEvolution,
+                    onAdaptiveAiEvolutionChange = onAdaptiveAiEvolutionChange,
                     aiParticipative = aiParticipative,
                     onAiParticipativeChange = onAiParticipativeChange,
                     aiPassiveContinuous = aiPassiveContinuous,
@@ -710,7 +781,9 @@ fun TesseraDashboardContent(
                     learnedWords = learnedWords,
                     onAddWord = onAddWord,
                     onRemoveWord = onRemoveWord,
-                    onClearWords = onClearWords
+                    onClearWords = onClearWords,
+                    adaptiveStatsSummary = adaptiveStatsSummary,
+                    onClearAdaptiveLearning = onClearAdaptiveLearning
                 )
             }
         }

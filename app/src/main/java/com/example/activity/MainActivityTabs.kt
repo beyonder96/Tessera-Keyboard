@@ -222,6 +222,7 @@ fun TabTypingContent(
     onKeyHintsChange: (Boolean) -> Unit,
     suggestScreenshots: Boolean,
     hasScreenshotPermission: Boolean,
+    hasPartialScreenshotPermission: Boolean = false,
     onRequestScreenshotPermission: () -> Unit,
     onSuggestScreenshotsChange: (Boolean) -> Unit,
     flickAccents: Boolean,
@@ -242,6 +243,12 @@ fun TabTypingContent(
     onSoundProfileChange: (String) -> Unit = {},
     adaptiveHitboxes: Boolean = true,
     onAdaptiveHitboxesChange: (Boolean) -> Unit = {},
+    ghostTyping: Boolean = false,
+    onGhostTypingChange: (Boolean) -> Unit = {},
+    enterNewline: Boolean = false,
+    onEnterNewlineChange: (Boolean) -> Unit = {},
+    adaptiveAiEvolution: Boolean = true,
+    onAdaptiveAiEvolutionChange: (Boolean) -> Unit = {},
     aiParticipative: Boolean = true,
     onAiParticipativeChange: (Boolean) -> Unit = {},
     aiPassiveContinuous: Boolean = false,
@@ -367,6 +374,16 @@ fun TabTypingContent(
                 )
 
                 if (aiParticipative) {
+                    TesseraItemDivider(withIconOffset = true)
+
+                    TesseraSwitchRow(
+                        icon = Icons.Outlined.Psychology,
+                        title = "Evolução Adaptativa da IA",
+                        subtitle = "A IA adapta tom, vocabulário e concisão ao seu uso real (privacidade local)",
+                        checked = adaptiveAiEvolution,
+                        onCheckedChange = onAdaptiveAiEvolutionChange
+                    )
+
                     TesseraItemDivider(withIconOffset = false)
 
                     Column(
@@ -567,6 +584,24 @@ fun TabTypingContent(
                 TesseraItemDivider(withIconOffset = true)
 
                 TesseraSwitchRow(
+                    icon = Icons.Outlined.AutoFixHigh,
+                    title = "Ghost Typing (Predição Fantasma)",
+                    subtitle = "Sugestão em cinza após o cursor; deslize à direita no Espaço para aceitar",
+                    checked = ghostTyping,
+                    onCheckedChange = onGhostTypingChange
+                )
+                TesseraItemDivider(withIconOffset = true)
+
+                TesseraSwitchRow(
+                    icon = Icons.Outlined.KeyboardReturn,
+                    title = "Botão Enter Pula Linha",
+                    subtitle = "Tocar no Enter insere quebra de linha; segure para Enviar/Pesquisar",
+                    checked = enterNewline,
+                    onCheckedChange = onEnterNewlineChange
+                )
+                TesseraItemDivider(withIconOffset = true)
+
+                TesseraSwitchRow(
                     icon = Icons.Outlined.FastForward,
                     title = "Abreviações Rápidas",
                     subtitle = "Expande vc ➔ você, tbm ➔ também, pq ➔ porque instantaneamente",
@@ -665,7 +700,11 @@ fun TabTypingContent(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Permissão de imagens necessária para detectar prints",
+                            text = if (hasPartialScreenshotPermission) {
+                                "Acesso parcial ativo — toque em Permitir e escolha 'Permitir tudo' para detectar novos prints"
+                            } else {
+                                "Permissão de imagens necessária para detectar prints"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = LuminaTokens.LuminaAmber,
                             modifier = Modifier.weight(1f)
@@ -1173,7 +1212,9 @@ fun TabDictionaryContent(
     learnedWords: List<String>,
     onAddWord: (String) -> Unit,
     onRemoveWord: (String) -> Unit,
-    onClearWords: () -> Unit
+    onClearWords: () -> Unit,
+    adaptiveStatsSummary: String = "",
+    onClearAdaptiveLearning: () -> Unit = {}
 ) {
     Column(
         modifier = Modifier
@@ -1201,5 +1242,42 @@ fun TabDictionaryContent(
             onRemoveWord = onRemoveWord,
             onClearAll = onClearWords
         )
+
+        if (adaptiveStatsSummary.isNotBlank()) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                TesseraSectionHeader(title = "APRENDIZADO ADAPTATIVO LOCAL")
+                TesseraGroupCard {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "O motor aprende suas palavras frequentes, trigramas, offsets de toque e estilo da IA localmente.",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 18.sp),
+                            color = LuminaTokens.TextMutedSecondary
+                        )
+                        Text(
+                            text = adaptiveStatsSummary,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = LuminaTokens.LuminaCyan
+                        )
+                        OutlinedButton(
+                            onClick = onClearAdaptiveLearning,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, LuminaTokens.TesseraCardBorder),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = LuminaTokens.LuminaCrimson),
+                            modifier = Modifier.fillMaxWidth().height(40.dp)
+                        ) {
+                            Text(
+                                text = "Limpar Aprendizado Adaptativo",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }

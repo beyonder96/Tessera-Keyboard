@@ -19,6 +19,7 @@ import android.view.inputmethod.EditorInfo
 import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.engine.SpatialHitboxResolver
+import com.example.engine.TrajectoryPoint
 import kotlin.math.abs
 import kotlin.math.hypot
 
@@ -36,15 +37,26 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
         fun onBackspaceSwipeCommit()
         fun onSpace()
         fun onEnter()
+        fun onEnterLongPress() {}
         fun onShiftClick(isDoubleClick: Boolean)
         fun onModeToggle()
         fun onExtendedModeToggle()
         fun onFlickUp(char: String)
         fun onSpaceTrackpad(deltaSteps: Int, isSelecting: Boolean)
+        fun onAcceptGhostText() {}
         fun onGlideStart(x: Float, y: Float)
+        fun onGlideStartPath(points: List<TrajectoryPoint>) {
+            if (points.isNotEmpty()) {
+                onGlideStart(points[0].x, points[0].y)
+                for (i in 1 until points.size) {
+                    onGlideMove(points[i].x, points[i].y, points[i].time)
+                }
+            }
+        }
         fun onGlideMove(x: Float, y: Float, time: Long)
         fun onGlideEnd()
         fun onKeyTouchDown(isSpecialKey: Boolean)
+        fun onCharTapOffset(char: Char, dxRatio: Float, dyRatio: Float) {}
         fun onAccentSelectedTick()
         fun onOpenEmoji()
         fun onSwipeDownHide()
@@ -140,6 +152,23 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
     var showKeyPopup = true
     var validNextCharsMask = 0
 
+    var preferEnterNewline: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    var hasActiveGhostText: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                spaceKeyCell?.primaryLabel = if (value) "$spaceLabel  →" else spaceLabel
+                invalidate()
+            }
+        }
+
     var enterActionType: Int = EditorInfo.IME_ACTION_NONE
         set(value) {
             if (field != value) {
@@ -152,7 +181,7 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
         set(value) {
             if (field != value) {
                 field = value
-                spaceKeyCell?.primaryLabel = value
+                spaceKeyCell?.primaryLabel = if (hasActiveGhostText) "$value  →" else value
                 invalidate()
             }
         }
@@ -165,7 +194,10 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
         invalidate()
     }
 
+    private var cachedKeyBoundsMap: Map<Char, android.graphics.Rect> = emptyMap()
+
     fun getKeyBoundsMap(): Map<Char, android.graphics.Rect> {
+        if (cachedKeyBoundsMap.isNotEmpty()) return cachedKeyBoundsMap
         val map = mutableMapOf<Char, android.graphics.Rect>()
         for (k in allKeys) {
             val charStr = (k.action as? KeyAction.CharKey)?.char ?: continue
@@ -179,6 +211,7 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
                 )
             }
         }
+        cachedKeyBoundsMap = map
         return map
     }
 
@@ -258,13 +291,15 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
         var isGlide: Boolean = false,
         var isSpaceSlide: Boolean = false,
         var isSpaceTrackpadEngaged: Boolean = false,
+        var isSpaceGhostCandidate: Boolean = false,
         var lastSpaceX: Float = 0f,
         var isBackspaceSwipe: Boolean = false,
         var lastBackspaceX: Float = 0f,
         var isLongPressActive: Boolean = false,
         var isDismissed: Boolean = false,
         var longPressRunnable: Runnable? = null,
-        var repeatRunnable: Runnable? = null
+        var repeatRunnable: Runnable? = null,
+        val preGlidePoints: ArrayList<TrajectoryPoint> = ArrayList(16)
     )
 
     private val activeSessions = SparseArray<PointerSession>()
@@ -329,6 +364,7 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
         if (width <= 0 || height <= 0) return
         allKeys.clear()
         rowKeys.clear()
+        cachedKeyBoundsMap = emptyMap()
         enterKeyCell = null
         spaceKeyCell = null
 
@@ -672,10 +708,18 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val x = event.getX(pointerIndex)
                 val y = event.getY(pointerIndex)
-                handlePointerDown(pointerId, x, y)
+                handlePointerDown(pointerId, x, y, event.eventTime)
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
+                val historySize = event.historySize
+                for (h in 0 until historySize) {
+                    val hTime = event.getHistoricalEventTime(h)
+                    for (i in 0 until event.pointerCount) {
+                        val pId = event.getPointerId(i)
+                        handlePointerMove(pId, event.getHistoricalX(i, h), event.getHistoricalY(i, h), hTime)
+                    }
+                }
                 for (i in 0 until event.pointerCount) {
                     val pId = event.getPointerId(i)
                     val px = event.getX(i)
@@ -698,7 +742,7 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
         return super.onTouchEvent(event)
     }
 
-    private fun handlePointerDown(pointerId: Int, x: Float, y: Float) {
+    private fun handlePointerDown(pointerId: Int, x: Float, y: Float, eventTime: Long = SystemClock.uptimeMillis()) {
         // Chronological Thumb Rollover: commit any regular char/space held by a previous finger
         if (activeSessions.size() > 0) {
             for (i in 0 until activeSessions.size()) {
@@ -711,7 +755,7 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
                         k.isPressed = false
                         k.pressProgress = 0f
                         listener?.onKeyPreviewHide()
-                        commitKeyAction(k)
+                        commitKeyAction(k, prev.downX, prev.downY)
                         prev.currentKey = null
                     }
                 }
@@ -737,12 +781,16 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
             downY = y,
             currentX = x,
             currentY = y,
-            downTime = SystemClock.uptimeMillis(),
+            downTime = eventTime,
             currentKey = key,
             isSpaceSlide = (key.action is KeyAction.Space),
+            isSpaceGhostCandidate = (key.action is KeyAction.Space) && hasActiveGhostText,
             lastSpaceX = x,
             lastBackspaceX = x
         )
+        if (!key.isActionKey && !key.isSpecialCommaKey && (key.action as? KeyAction.CharKey)?.char != ".") {
+            session.preGlidePoints.add(TrajectoryPoint(x, y, eventTime))
+        }
         activeSessions.put(pointerId, session)
 
         if (isBackspace) {
@@ -757,6 +805,19 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
             }
             session.repeatRunnable = repeat
             mainHandler.postDelayed(repeat, 350L)
+        } else if (key.action is KeyAction.Enter && (preferEnterNewline || enterActionType != EditorInfo.IME_ACTION_NONE)) {
+            val longPress = Runnable {
+                if (session.currentKey == key && !session.isGlide && !session.isDismissed) {
+                    session.isLongPressActive = true
+                    key.isPressed = false
+                    key.pressProgress = 0f
+                    listener?.onKeyPreviewHide()
+                    listener?.onEnterLongPress()
+                    invalidate()
+                }
+            }
+            session.longPressRunnable = longPress
+            mainHandler.postDelayed(longPress, 340L)
         } else if (key.isSpecialCommaKey) {
             val longPress = Runnable {
                 if (session.currentKey == key && !session.isGlide && !session.isDismissed) {
@@ -827,12 +888,24 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
             return
         }
 
-        // 3. Spacebar cursor slide
+        // 3. Spacebar ghost confirmation (quick right swipe) or cursor slide
         if (session.isSpaceSlide) {
             session.longPressRunnable?.let { mainHandler.removeCallbacks(it) }
             val spaceDelta = x - session.lastSpaceX
             val stepDist = 12f * density
+            if (session.isSpaceGhostCandidate && !session.isSpaceTrackpadEngaged &&
+                deltaX > 18f * density && abs(deltaY) < 28f * density
+            ) {
+                session.isDismissed = true
+                session.currentKey?.isPressed = false
+                session.currentKey?.pressProgress = 0f
+                spaceKeyCell?.primaryLabel = spaceLabel
+                listener?.onAcceptGhostText()
+                invalidate()
+                return
+            }
             if (!session.isSpaceTrackpadEngaged && abs(deltaX) > 14f * density) {
+                session.isSpaceGhostCandidate = false
                 session.isSpaceTrackpadEngaged = true
                 spaceKeyCell?.primaryLabel = "‹  Cursor  ›"
                 invalidate()
@@ -859,20 +932,26 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
             return
         }
 
-        // 5. Glide Typing detection
+        // 5. Glide Typing detection (capture pre-glide trajectory & protect vertical quick flick accents)
         if (isGlideEnabled && layoutMode == KeyboardLayoutMode.ALPHA && !session.isLongPressActive) {
-            if (!session.isGlide && dist > 18f * density &&
-                session.currentKey?.isActionKey == false &&
+            val isEligibleStartKey = session.currentKey?.isActionKey == false &&
                 session.currentKey?.isSpecialCommaKey == false &&
                 (session.currentKey?.action as? KeyAction.CharKey)?.char != "."
-            ) {
+            if (!session.isGlide && isEligibleStartKey && session.preGlidePoints.size < 64) {
+                session.preGlidePoints.add(TrajectoryPoint(x, y, eventTime))
+            }
+            val isLikelyFlickUp = isFlickAccentsEnabled && (-deltaY > 10f * density) && (abs(deltaX) < 14f * density)
+            val glideThreshold = if (isLikelyFlickUp) 34f * density else 18f * density
+            if (!session.isGlide && dist > glideThreshold && isEligibleStartKey) {
                 session.isGlide = true
                 session.longPressRunnable?.let { mainHandler.removeCallbacks(it) }
                 session.currentKey?.isPressed = false
                 session.currentKey?.pressProgress = 0f
                 listener?.onKeyPreviewHide()
+                listener?.onGlideStartPath(session.preGlidePoints.toList())
                 listener?.onGlideStart(session.downX, session.downY)
                 invalidate()
+                return
             }
             if (session.isGlide) {
                 listener?.onGlideMove(x, y, eventTime)
@@ -956,7 +1035,7 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
 
         // 6. Normal Tap Commit
         if (key != null) {
-            commitKeyAction(key)
+            commitKeyAction(key, session.downX, session.downY)
         }
 
         invalidate()
@@ -990,13 +1069,23 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
         invalidate()
     }
 
-    private fun commitKeyAction(key: KeyCell) {
+    private fun commitKeyAction(key: KeyCell, tapX: Float = Float.NaN, tapY: Float = Float.NaN) {
         when (val act = key.action) {
             is KeyAction.CharKey -> {
                 val toEmit = if (isShifted && layoutMode == KeyboardLayoutMode.ALPHA) {
                     act.char.uppercase()
                 } else {
                     act.char
+                }
+                if (layoutMode == KeyboardLayoutMode.ALPHA &&
+                    !tapX.isNaN() && !tapY.isNaN() &&
+                    toEmit.length == 1 && toEmit[0].isLetter()
+                ) {
+                    val keyW = key.visualRect.width().coerceAtLeast(1f)
+                    val keyH = key.visualRect.height().coerceAtLeast(1f)
+                    val dxRatio = (tapX - key.visualRect.centerX()) / keyW
+                    val dyRatio = (tapY - key.visualRect.centerY()) / keyH
+                    listener?.onCharTapOffset(toEmit[0], dxRatio, dyRatio)
                 }
                 listener?.onChar(toEmit)
             }
@@ -1147,15 +1236,26 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
                     drawCenteredVector(canvas, backspaceDrawable, cx, cy, 21f * density, palette.textColor)
                 }
                 is KeyAction.Enter -> {
-                    val d = when (enterActionType) {
-                        EditorInfo.IME_ACTION_SEARCH -> searchDrawable
-                        EditorInfo.IME_ACTION_SEND -> sendDrawable
-                        EditorInfo.IME_ACTION_GO, EditorInfo.IME_ACTION_NEXT -> nextDrawable
-                        EditorInfo.IME_ACTION_DONE -> doneDrawable
-                        else -> enterDrawable
+                    val d = if (preferEnterNewline) {
+                        enterDrawable
+                    } else {
+                        when (enterActionType) {
+                            EditorInfo.IME_ACTION_SEARCH -> searchDrawable
+                            EditorInfo.IME_ACTION_SEND -> sendDrawable
+                            EditorInfo.IME_ACTION_GO, EditorInfo.IME_ACTION_NEXT -> nextDrawable
+                            EditorInfo.IME_ACTION_DONE -> doneDrawable
+                            else -> enterDrawable
+                        }
                     }
-                    val tint = if (enterActionType != EditorInfo.IME_ACTION_NONE) palette.calloutAccentColor else palette.textColor
+                    val tint = if (!preferEnterNewline && enterActionType != EditorInfo.IME_ACTION_NONE) {
+                        palette.calloutAccentColor
+                    } else {
+                        palette.textColor
+                    }
                     drawCenteredVector(canvas, d, cx, cy, 21f * density, tint)
+                    if (preferEnterNewline && enterActionType != EditorInfo.IME_ACTION_NONE) {
+                        canvas.drawCircle(drawRight - 7f * density, drawTop + 7f * density, 2.3f * density, capsIndicatorPaint)
+                    }
                 }
                 is KeyAction.Space -> {
                     spaceLabelPaint.textSize = 13f * density

@@ -197,8 +197,8 @@ object ParticipativeAiEngine {
         )
     }
 
-    fun buildSystemPrompt(mode: AiIntentMode): String {
-        return when (mode) {
+    fun buildSystemPrompt(mode: AiIntentMode, styleDirective: String? = null): String {
+        val base = when (mode) {
             AiIntentMode.GRAMMAR_CORRECTION ->
                 "Você é o revisor gramatical e ortográfico de alta precisão do teclado Tessera em português do Brasil. " +
                 "Sua única tarefa é reescrever a oração/frase inteira corrigindo com rigor erros de ortografia, concordância verbal/nominal, pontuação, acentuação e clareza. " +
@@ -226,6 +226,11 @@ object ParticipativeAiEngine {
                 "Se for um texto com erros, devolva-o corrigido por completo. " +
                 "Retorne ESTRITAMENTE APENAS o resultado final a ser inserido no campo de texto."
         }
+        return if (!styleDirective.isNullOrBlank() && mode != AiIntentMode.BIBLE_VERSE_LOOKUP) {
+            "$base\nPreferência aprendida do usuário: $styleDirective"
+        } else {
+            base
+        }
     }
 
     suspend fun processText(
@@ -236,7 +241,8 @@ object ParticipativeAiEngine {
         provider: String,
         apiKey: String,
         minPassiveLength: Int = 12,
-        allowTrailingSentence: Boolean = false
+        allowTrailingSentence: Boolean = false,
+        styleDirective: String? = null
     ): AiSuggestionResult? = withContext(Dispatchers.IO) {
         val cleanApiKey = apiKey.trim().removePrefix("Bearer ").removePrefix("bearer ").trim()
         if (cleanApiKey.isBlank()) return@withContext null
@@ -250,7 +256,7 @@ object ParticipativeAiEngine {
             allowTrailingSentence = allowTrailingSentence
         ) ?: return@withContext null
 
-        val systemPrompt = buildSystemPrompt(trigger.mode)
+        val systemPrompt = buildSystemPrompt(trigger.mode, styleDirective)
         val userPrompt = trigger.userContent
 
         try {

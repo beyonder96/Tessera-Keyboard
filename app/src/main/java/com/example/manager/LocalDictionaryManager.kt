@@ -6,12 +6,13 @@ import java.util.concurrent.ConcurrentHashMap
 
 class LocalDictionaryManager(context: Context) {
     private val prefs = context.getSharedPreferences("LocalDictionary", Context.MODE_PRIVATE)
+    val adaptationManager = UserAdaptationManager(context)
 
     // Palavras adicionadas manualmente pelo usuário na interface de configurações
     private val MANUAL_WORDS_KEY = "user_manual_words"
     private val inMemoryManualWords = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
 
-    // Bigramas para aprendizado de transições contextuais na digitação (ex: bom -> dia)
+    // Bigramas legados mantidos para compatibilidade de leitura
     private val BIGRAMS_KEY = "learned_bigrams"
     private val inMemoryBigrams = ConcurrentHashMap<String, ConcurrentHashMap<String, Int>>()
 
@@ -78,25 +79,29 @@ class LocalDictionaryManager(context: Context) {
     }
 
     /**
-     * Compatibilidade: Retorna as palavras manuais para inserção na árvore de predição.
+     * Retorna palavras manuais + vocabulário promovido evolutivamente para hidratação da Trie.
      */
     fun getWords(): Set<String> {
-        return inMemoryManualWords.toSet()
+        val combined = HashSet<String>(inMemoryManualWords)
+        combined.addAll(adaptationManager.getPromotedWords().keys)
+        return combined
     }
 
     @Volatile
     var isLearningEnabled: Boolean = true
+        set(value) {
+            field = value
+            adaptationManager.isEnabled = value
+        }
 
-    /**
-     * Palavras digitadas não poluem mais a lista persistente do usuário.
-     */
     fun learnWord(word: String) {
         if (!isLearningEnabled) return
-        // Intencionalmente não adiciona a inMemoryManualWords para evitar poluir o dicionário pessoal do usuário
+        adaptationManager.recordCommittedWord(word, isExplicitlyChosen = false)
     }
 
-    fun learnBigram(w1: String, w2: String) {
+    fun learnBigram(w1: String, w2: String, w0Prev: String? = null) {
         if (!isLearningEnabled) return
+        adaptationManager.recordTransition(w0Prev, w1, w2)
         val clean1 = w1.trim().lowercase()
         val clean2 = w2.trim().lowercase()
         if (clean1.length in 1..30 && clean2.length in 1..30 &&
@@ -104,19 +109,25 @@ class LocalDictionaryManager(context: Context) {
             val map = inMemoryBigrams.getOrPut(clean1) { ConcurrentHashMap() }
             val current = map[clean2] ?: 0
             map[clean2] = (current + 1).coerceAtMost(100)
-
-            // Persistência assíncrona limitada
             persistBigrams()
         }
     }
 
-    fun getPredictedNextWords(w1: String): List<String> {
+    fun getPredictedNextWords(w1: String, prevPrev: String? = null): List<String> {
+        val adaptive = adaptationManager.getContextualNextWords(w1, prevPrev, maxCount = 4)
         val clean1 = w1.trim().lowercase()
-        val map = inMemoryBigrams[clean1] ?: return emptyList()
-        return map.entries
-            .sortedByDescending { it.value }
-            .take(3)
-            .map { it.key }
+        val legacy = inMemoryBigrams[clean1]?.entries
+            ?.sortedByDescending { it.value }
+            ?.take(3)
+            ?.map { it.key }
+            ?: emptyList()
+        return (adaptive + legacy).distinct().take(4)
+    }
+
+    fun clearAdaptiveLearning() {
+        adaptationManager.clearAll()
+        inMemoryBigrams.clear()
+        prefs.edit().remove(BIGRAMS_KEY).remove("learned_words").apply()
     }
 
     private fun persistBigrams() {
@@ -139,7 +150,6 @@ class LocalDictionaryManager(context: Context) {
 
     fun clearWords() {
         clearManualWords()
-        inMemoryBigrams.clear()
-        prefs.edit().remove(BIGRAMS_KEY).remove("learned_words").apply()
+        clearAdaptiveLearning()
     }
 }

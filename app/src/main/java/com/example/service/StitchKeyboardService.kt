@@ -39,6 +39,7 @@ import android.view.View
 import android.view.ViewOutlineProvider
 import android.view.Window
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InlineSuggestionsRequest
 import android.view.inputmethod.InlineSuggestionsResponse
 import android.widget.FrameLayout
@@ -74,6 +75,7 @@ import com.example.manager.GhostTextManager
 import com.example.manager.HapticEngine
 import com.example.manager.InlineAutofillManager
 import com.example.manager.LocalDictionaryManager
+import com.example.manager.PreparedCommitImage
 import com.example.manager.RecentEmojiManager
 import com.example.manager.SnippetManager
 import com.example.ui.keyboard.DynamicThemeResolver
@@ -215,6 +217,9 @@ class StitchKeyboardService : InputMethodService() {
     private var prefSwipeDownHide = true
     private var prefUndoDelete = true
     private var prefAdaptiveHitboxes = true
+    private var prefGhostTyping = false
+    private var prefEnterNewline = false
+    private var prefAdaptiveAiEvolution = true
 
     private val swipeDeletedAccumulator = StringBuilder()
     private var lastSwipeDeletedText: String? = null
@@ -223,6 +228,11 @@ class StitchKeyboardService : InputMethodService() {
     private var oneHandedLeftPanel: View? = null
     private var oneHandedRightPanel: View? = null
     private var lastCommittedWord: String? = null
+    private var secondLastCommittedWord: String? = null
+    private var justCommittedGlide = false
+    private var lastGlideCommittedLength = 0
+    private var lastGlideCommittedRaw: String? = null
+    private var glidePrePopulated = false
 
     // IA Participativa (Copiloto Inteligente)
     private var prefAiParticipative = true
@@ -341,6 +351,32 @@ class StitchKeyboardService : InputMethodService() {
         else -> R.style.Theme_Tessera_Dark
     }
 
+    private fun isEnterNewlineEffective(info: EditorInfo?): Boolean {
+        val noEnterAction = info != null && (info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0
+        return prefEnterNewline || noEnterAction
+    }
+
+    private fun syncGhostPlaneFlag() {
+        tesseraKeyPlane?.hasActiveGhostText = ghostTextManager.hasActiveGhost()
+    }
+
+    private fun recordWordCommitted(rawWord: String, isExplicitlyChosen: Boolean = false) {
+        val clean = rawWord.trim()
+        if (clean.isEmpty()) return
+        val w1 = lastCommittedWord
+        val w0 = secondLastCommittedWord
+        if (!isIncognitoActive && isWordLearningEnabled && !isPrivateOrPassword(currentInputEditorInfo)) {
+            scope.launch(Dispatchers.Default) {
+                if (!w1.isNullOrEmpty() && !w1.equals(clean, ignoreCase = true)) {
+                    predictionEngine.learnBigram(w1, clean, w0)
+                }
+                predictionEngine.learnWord(clean, isExplicitlyChosen)
+            }
+        }
+        secondLastCommittedWord = w1
+        lastCommittedWord = clean.lowercase()
+    }
+
     private fun refreshPreferences() {
         val sp = getSharedPreferences("StitchPrefs", Context.MODE_PRIVATE)
         prefHapticFeedback = sp.getBoolean("PREF_HAPTIC_FEEDBACK", true)
@@ -363,12 +399,17 @@ class StitchKeyboardService : InputMethodService() {
         prefSwipeDownHide = sp.getBoolean("PREF_SWIPE_DOWN_HIDE", true)
         prefUndoDelete = sp.getBoolean("PREF_UNDO_DELETE", true)
         prefAdaptiveHitboxes = sp.getBoolean("PREF_ADAPTIVE_HITBOXES", true)
+        prefGhostTyping = sp.getBoolean("PREF_GHOST_TYPING", false)
+        prefEnterNewline = sp.getBoolean("PREF_ENTER_NEWLINE", false)
+        prefAdaptiveAiEvolution = sp.getBoolean("PREF_ADAPTIVE_AI_EVOLUTION", true)
         prefAiParticipative = sp.getBoolean("PREF_AI_PARTICIPATIVE", true)
         prefAiProvider = sp.getString("PREF_AI_PROVIDER", "groq") ?: "groq"
         prefGroqApiKey = sp.getString("PREF_GROQ_API_KEY", "") ?: ""
         prefGeminiApiKey = sp.getString("PREF_GEMINI_API_KEY", "") ?: ""
         prefAiDebounceMs = sp.getLong("PREF_AI_DEBOUNCE_MS", 1200L)
 
+        ghostTextManager.isEnabled = prefGhostTyping && !isIncognitoActive && !isPrivateOrPassword(currentInputEditorInfo)
+        syncGhostPlaneFlag()
         if (::hapticEngine.isInitialized) {
             hapticEngine.isEnabled = prefHapticFeedback
             hapticEngine.durationMs = prefHapticDurationMs
@@ -394,6 +435,7 @@ class StitchKeyboardService : InputMethodService() {
             isFlickAccentsEnabled = prefFlickAccents
             isSwipeDownHideEnabled = prefSwipeDownHide
             showKeyPopup = prefKeyPopup
+            preferEnterNewline = isEnterNewlineEffective(currentInputEditorInfo)
         }
     }
 
@@ -712,7 +754,7 @@ class StitchKeyboardService : InputMethodService() {
 
     fun showClipboardHistory() {
         if (!::clipboardHistoryRoot.isInitialized) return
-        exitEmojiSearchMode()
+        if (isEmojiSearchMode) exitEmojiSearchMode()
         syncSystemClipboardToHistory()
         val targetHeight = if (::keyboardRoot.isInitialized && keyboardRoot.height > 0) keyboardRoot.height else (260 * resources.displayMetrics.density).toInt()
         clipboardHistoryRoot.layoutParams.height = targetHeight
@@ -723,6 +765,7 @@ class StitchKeyboardService : InputMethodService() {
         if (::cursorPadRoot.isInitialized) cursorPadRoot.visibility = View.GONE
         clipboardHistoryRoot.visibility = View.VISIBLE
         renderClipboardHistory()
+        syncClipboardImagesForHistoryAsync()
     }
 
     fun hideClipboardHistory() {
@@ -922,6 +965,13 @@ class StitchKeyboardService : InputMethodService() {
             return
         }
         if (newSelStart != oldSelStart || newSelEnd != oldSelEnd) {
+            if (ghostTextManager.hasActiveGhost()) {
+                ghostTextManager.clearGhostText(currentInputConnection) { delta -> localEditCount += delta }
+                syncGhostPlaneFlag()
+            }
+            justCommittedGlide = false
+            lastGlideCommittedLength = 0
+            lastGlideCommittedRaw = null
             composingBuffer.setLength(0)
             updateTrieNextMask()
             if (newSelStart == newSelEnd) {
@@ -1044,15 +1094,21 @@ class StitchKeyboardService : InputMethodService() {
         } else {
             info.imeOptions and EditorInfo.IME_MASK_ACTION
         }
+        val newlineEffective = isEnterNewlineEffective(info)
         tesseraKeyPlane?.enterActionType = action
+        tesseraKeyPlane?.preferEnterNewline = newlineEffective
 
         val numIconView = if (::numericRoot.isInitialized) numericRoot.findViewById<ImageView>(R.id.num_enter_icon) else null
-        val iconRes = when (action) {
-            EditorInfo.IME_ACTION_SEARCH -> R.drawable.ic_search_line
-            EditorInfo.IME_ACTION_SEND -> R.drawable.ic_send_line
-            EditorInfo.IME_ACTION_GO, EditorInfo.IME_ACTION_NEXT -> R.drawable.ic_next_line
-            EditorInfo.IME_ACTION_DONE -> R.drawable.ic_done_line
-            else -> R.drawable.ic_enter_line
+        val iconRes = if (newlineEffective) {
+            R.drawable.ic_enter_line
+        } else {
+            when (action) {
+                EditorInfo.IME_ACTION_SEARCH -> R.drawable.ic_search_line
+                EditorInfo.IME_ACTION_SEND -> R.drawable.ic_send_line
+                EditorInfo.IME_ACTION_GO, EditorInfo.IME_ACTION_NEXT -> R.drawable.ic_next_line
+                EditorInfo.IME_ACTION_DONE -> R.drawable.ic_done_line
+                else -> R.drawable.ic_enter_line
+            }
         }
         numIconView?.setImageResource(iconRes)
     }
@@ -1105,6 +1161,54 @@ class StitchKeyboardService : InputMethodService() {
         }
     }
 
+    private fun syncClipboardImagesForHistoryAsync() {
+        if (isIncognitoActive) return
+        val clipImageCandidate = findClipboardImageCandidate()
+        scope.launch(Dispatchers.Main) {
+            val added = withContext(Dispatchers.IO) {
+                val cutoff = (System.currentTimeMillis() / 1000L) - 300L
+                val recentShot = if (prefSuggestScreenshots) clipboardImageStore.findRecentScreenshot(cutoff) else null
+                val shotCandidate = recentShot?.let {
+                    ClipboardUriCandidate(
+                        uri = it.uri,
+                        mimeType = it.mimeType,
+                        isScreenshot = true,
+                        sourceKey = it.sourceKey
+                    )
+                }
+
+                var changed = false
+                for (candidate in listOfNotNull(clipImageCandidate, shotCandidate)) {
+                    val existing = clipboardHistoryManager.getEntries()
+                        .firstOrNull { it.isImage && it.sourceKey == candidate.sourceKey }
+                    if (existing?.imageFileName != null && clipboardImageStore.getContentUri(existing.imageFileName) != null) {
+                        continue
+                    }
+                    val ingested = clipboardImageStore.ingestFromUri(
+                        sourceUri = candidate.uri,
+                        mimeType = candidate.mimeType,
+                        isScreenshot = candidate.isScreenshot,
+                        sourceKey = candidate.sourceKey
+                    )
+                    if (ingested != null) {
+                        clipboardHistoryManager.addImageEntry(
+                            fileName = ingested.fileName,
+                            mimeType = ingested.mimeType,
+                            isScreenshot = ingested.isScreenshot,
+                            sourceKey = ingested.sourceKey
+                        )
+                        changed = true
+                        break
+                    }
+                }
+                changed
+            }
+            if (added && ::clipboardHistoryRoot.isInitialized && clipboardHistoryRoot.visibility == View.VISIBLE) {
+                renderClipboardHistory()
+            }
+        }
+    }
+
     private fun getClipboardSuggestionText(): String? {
         return try {
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -1140,6 +1244,10 @@ class StitchKeyboardService : InputMethodService() {
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             if (clipboard != null && clipboard.hasPrimaryClip()) {
                 val desc = clipboard.primaryClipDescription
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && desc != null) {
+                    val isSensitive = desc.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false) ?: false
+                    if (isSensitive) return null
+                }
                 val clipTimestamp = desc?.timestamp ?: 0L
                 val now = System.currentTimeMillis()
                 if (clipTimestamp > 0L && (now - clipTimestamp) > 300_000L) {
@@ -1149,32 +1257,38 @@ class StitchKeyboardService : InputMethodService() {
                 for (itemIdx in 0 until clip.itemCount) {
                     val item = clip.getItemAt(itemIdx)
                     val uri = item?.uri ?: continue
-                    var mimeType: String? = null
+
+                    var descMime: String? = null
+                    var hasImageWildcard = false
                     if (desc != null) {
                         for (i in 0 until desc.mimeTypeCount) {
                             val t = desc.getMimeType(i)
-                            if (t.startsWith("image/")) {
-                                mimeType = t
+                            if (t.equals("image/*", ignoreCase = true)) {
+                                hasImageWildcard = true
+                            } else if (t.startsWith("image/", ignoreCase = true)) {
+                                descMime = clipboardImageStore.normalizeConcreteMimeType(t) ?: t
                                 break
                             }
                         }
                     }
-                    if (mimeType == null) {
-                        val resolved = contentResolver.getType(uri)
-                        if (resolved?.startsWith("image/") == true) {
-                            mimeType = resolved
-                        }
-                    }
+
+                    val resolvedType = contentResolver.getType(uri)
+                    val concreteResolved = clipboardImageStore.normalizeConcreteMimeType(resolvedType)
+                    val mimeType = concreteResolved
+                        ?: descMime
+                        ?: if (hasImageWildcard || resolvedType?.startsWith("image/", ignoreCase = true) == true) "image/*" else null
+
                     if (mimeType != null) {
-                        val uriStr = uri.toString()
-                        val isShot = uriStr.contains("screenshot", ignoreCase = true) ||
-                            uriStr.contains("captura", ignoreCase = true) ||
-                            uriStr.contains("print", ignoreCase = true)
+                        val descLabel = desc?.label?.toString() ?: ""
+                        val isShot = clipboardImageStore.isScreenshotUri(uri) ||
+                            descLabel.contains("screenshot", ignoreCase = true) ||
+                            descLabel.contains("captura", ignoreCase = true) ||
+                            descLabel.contains("print", ignoreCase = true)
                         return ClipboardUriCandidate(
                             uri = uri,
                             mimeType = mimeType,
                             isScreenshot = isShot,
-                            sourceKey = "cb:$uriStr"
+                            sourceKey = "cb:$uri"
                         )
                     }
                 }
@@ -1260,13 +1374,66 @@ class StitchKeyboardService : InputMethodService() {
             hideClipboardPill()
             hideClipboardHistory()
             Toast.makeText(this, "Colado", Toast.LENGTH_SHORT).show()
-        } else {
-            ic.performContextMenuAction(android.R.id.paste)
-            playClickFeedback()
-            triggerVibration()
-            hideClipboardPill()
-            hideClipboardHistory()
+            return
         }
+
+        val info = currentInputEditorInfo
+        val supportsImages = info != null && EditorInfoCompat.getContentMimeTypes(info).isNotEmpty()
+        val pendingImage = lastClipboardImage
+        if (supportsImages && pendingImage != null) {
+            commitClipboardImage(pendingImage)
+            return
+        }
+
+        val clipImage = if (supportsImages) findClipboardImageCandidate() else null
+        if (clipImage != null) {
+            scope.launch(Dispatchers.Main) {
+                val cached = withContext(Dispatchers.IO) {
+                    val existing = clipboardHistoryManager.getEntries()
+                        .firstOrNull { it.isImage && it.sourceKey == clipImage.sourceKey }
+                    if (existing?.imageFileName != null && clipboardImageStore.getContentUri(existing.imageFileName) != null) {
+                        CachedClipboardImage(
+                            fileName = existing.imageFileName,
+                            contentUri = clipboardImageStore.getContentUri(existing.imageFileName)!!,
+                            mimeType = existing.mimeType ?: clipImage.mimeType,
+                            isScreenshot = existing.isScreenshot,
+                            sourceKey = clipImage.sourceKey,
+                            timestamp = existing.timestamp
+                        )
+                    } else {
+                        clipboardImageStore.ingestFromUri(
+                            sourceUri = clipImage.uri,
+                            mimeType = clipImage.mimeType,
+                            isScreenshot = clipImage.isScreenshot,
+                            sourceKey = clipImage.sourceKey
+                        )?.also { ingested ->
+                            clipboardHistoryManager.addImageEntry(
+                                fileName = ingested.fileName,
+                                mimeType = ingested.mimeType,
+                                isScreenshot = ingested.isScreenshot,
+                                sourceKey = ingested.sourceKey
+                            )
+                        }
+                    }
+                }
+                if (cached != null) {
+                    commitClipboardImage(cached)
+                } else {
+                    currentInputConnection?.performContextMenuAction(android.R.id.paste)
+                    playClickFeedback()
+                    triggerVibration()
+                    hideClipboardPill()
+                    hideClipboardHistory()
+                }
+            }
+            return
+        }
+
+        ic.performContextMenuAction(android.R.id.paste)
+        playClickFeedback()
+        triggerVibration()
+        hideClipboardPill()
+        hideClipboardHistory()
     }
 
     private fun performSelectAll() {
@@ -1292,6 +1459,11 @@ class StitchKeyboardService : InputMethodService() {
                                 checkAndShowClipboardSuggestions()
                             }
                         }, 1300L)
+                        mainHandler.postDelayed({
+                            if (isInputViewShown && lastClipboardImage == null) {
+                                checkAndShowClipboardSuggestions()
+                            }
+                        }, 2600L)
                     }
                 }
             }
@@ -1314,6 +1486,7 @@ class StitchKeyboardService : InputMethodService() {
 
     private fun commitClipboardImage(image: CachedClipboardImage) {
         commitUriImage(
+            fileName = image.fileName,
             contentUri = image.contentUri,
             mimeType = image.mimeType,
             isScreenshot = image.isScreenshot,
@@ -1329,6 +1502,7 @@ class StitchKeyboardService : InputMethodService() {
             return
         }
         commitUriImage(
+            fileName = fileName,
             contentUri = uri,
             mimeType = entry.mimeType ?: "image/png",
             isScreenshot = entry.isScreenshot,
@@ -1337,69 +1511,114 @@ class StitchKeyboardService : InputMethodService() {
     }
 
     private fun commitUriImage(
+        fileName: String?,
         contentUri: Uri,
         mimeType: String,
         isScreenshot: Boolean,
         sourceKey: String
     ) {
-        val ic = currentInputConnection ?: return
-        val info = currentInputEditorInfo ?: return
+        val initialIc = currentInputConnection ?: return
+        val initialInfo = currentInputEditorInfo ?: return
 
-        val supportedMimes = EditorInfoCompat.getContentMimeTypes(info)
+        val supportedMimes = EditorInfoCompat.getContentMimeTypes(initialInfo)
         if (supportedMimes.isEmpty()) {
             Toast.makeText(this, "Este campo aceita apenas texto", Toast.LENGTH_SHORT).show()
             hideClipboardPill()
-            lastConsumedImageKey = sourceKey
-            lastClipboardImage = null
             return
         }
 
-        var matchedMime: String? = null
-        for (mime in supportedMimes) {
-            if (ClipDescription.compareMimeTypes(mimeType, mime)) {
-                matchedMime = mimeType
-                break
+        scope.launch(Dispatchers.Main) {
+            val prepared = withContext(Dispatchers.IO) {
+                if (!fileName.isNullOrBlank()) {
+                    clipboardImageStore.prepareForSupportedMimes(fileName, mimeType, supportedMimes)
+                } else {
+                    val concrete = clipboardImageStore.normalizeConcreteMimeType(mimeType) ?: "image/png"
+                    val matched = supportedMimes.firstOrNull { ClipDescription.compareMimeTypes(concrete, it) }
+                        ?: if (concrete == "image/jpeg") supportedMimes.firstOrNull { it.equals("image/jpg", ignoreCase = true) } else null
+                    matched?.let { PreparedCommitImage(contentUri, if (it.equals("image/jpg", ignoreCase = true)) it else concrete) }
+                }
             }
-        }
-        if (matchedMime == null) {
-            // Try wildcard or fallback image type accepted by target app
-            val fallbackImageMime = supportedMimes.firstOrNull { it.startsWith("image/") }
-            if (fallbackImageMime == null) {
-                Toast.makeText(this, "Este aplicativo não aceita colar imagens aqui", Toast.LENGTH_SHORT).show()
+
+            if (prepared == null) {
+                Toast.makeText(this@StitchKeyboardService, "Este aplicativo não aceita este formato de imagem", Toast.LENGTH_SHORT).show()
                 hideClipboardPill()
-                lastConsumedImageKey = sourceKey
-                lastClipboardImage = null
-                return
+                return@launch
             }
-            matchedMime = mimeType
-        }
 
-        val label = if (isScreenshot) "Captura de tela" else "Imagem copiada"
-        val description = ClipDescription(label, arrayOf(matchedMime))
-        val contentInfo = InputContentInfoCompat(contentUri, description, null)
-        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1) {
-            InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION
-        } else 0
+            val ic = currentInputConnection ?: initialIc
+            val info = currentInputEditorInfo ?: initialInfo
+            val label = if (isScreenshot) "Captura de tela" else "Imagem copiada"
+            val description = ClipDescription(label, arrayOf(prepared.mimeType))
+            val contentInfo = InputContentInfoCompat(prepared.contentUri, description, null)
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1) {
+                InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION
+            } else 0
 
-        try {
             try {
-                grantUriPermission(info.packageName, contentUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            } catch (_: Exception) {}
+                val targetPkg = info.packageName
+                if (!targetPkg.isNullOrBlank()) {
+                    try {
+                        grantUriPermission(targetPkg, prepared.contentUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    } catch (_: Exception) {}
+                }
 
-            val committed = InputConnectionCompat.commitContent(ic, info, contentInfo, flags, null)
-            if (committed) {
-                triggerVibration()
-                playClickFeedback()
-                lastConsumedImageKey = sourceKey
-                lastClipboardImage = null
-                hideClipboardPill()
-                hideClipboardHistory()
-            } else {
-                Toast.makeText(this, "Este aplicativo recusou a imagem", Toast.LENGTH_SHORT).show()
+                val committed = InputConnectionCompat.commitContent(ic, info, contentInfo, flags, null)
+                if (committed) {
+                    triggerVibration()
+                    playClickFeedback()
+                    lastConsumedImageKey = sourceKey
+                    lastClipboardImage = null
+                    hideClipboardPill()
+                    hideClipboardHistory()
+                } else {
+                    Toast.makeText(this@StitchKeyboardService, "Este aplicativo recusou a imagem", Toast.LENGTH_SHORT).show()
+                }
+            } catch (_: Exception) {
+                Toast.makeText(this@StitchKeyboardService, "Não foi possível colar a imagem", Toast.LENGTH_SHORT).show()
             }
-        } catch (_: Exception) {
-            Toast.makeText(this, "Não foi possível colar a imagem", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private fun resolveOrIngestCandidate(candidate: ClipboardUriCandidate): CachedClipboardImage? {
+        if (candidate.sourceKey == lastConsumedImageKey || candidate.sourceKey == dismissedScreenshotKey) {
+            return null
+        }
+
+        val existingEntry = clipboardHistoryManager.getEntries()
+            .firstOrNull { it.isImage && it.sourceKey == candidate.sourceKey }
+        if (existingEntry?.imageFileName != null) {
+            val uri = clipboardImageStore.getContentUri(existingEntry.imageFileName)
+            if (uri != null) {
+                val existingFile = clipboardImageStore.getFile(existingEntry.imageFileName)
+                val concreteMime = clipboardImageStore.detectFileMimeType(existingFile)
+                    ?: clipboardImageStore.normalizeConcreteMimeType(existingEntry.mimeType)
+                    ?: clipboardImageStore.normalizeConcreteMimeType(candidate.mimeType)
+                    ?: "image/png"
+                return CachedClipboardImage(
+                    fileName = existingEntry.imageFileName,
+                    contentUri = uri,
+                    mimeType = concreteMime,
+                    isScreenshot = existingEntry.isScreenshot || candidate.isScreenshot,
+                    sourceKey = candidate.sourceKey,
+                    timestamp = existingEntry.timestamp
+                )
+            }
+        }
+
+        val ingested = clipboardImageStore.ingestFromUri(
+            sourceUri = candidate.uri,
+            mimeType = candidate.mimeType,
+            isScreenshot = candidate.isScreenshot,
+            sourceKey = candidate.sourceKey
+        ) ?: return null
+
+        clipboardHistoryManager.addImageEntry(
+            fileName = ingested.fileName,
+            mimeType = ingested.mimeType,
+            isScreenshot = ingested.isScreenshot,
+            sourceKey = ingested.sourceKey
+        )
+        return ingested
     }
 
     private fun checkAndShowClipboardSuggestions() {
@@ -1417,61 +1636,32 @@ class StitchKeyboardService : InputMethodService() {
             val cachedImageResult: Pair<CachedClipboardImage, android.graphics.Bitmap?>? = withContext(Dispatchers.IO) {
                 syncSystemClipboardToHistory()
 
-                val rawCandidate: ClipboardUriCandidate? = clipImageCandidate ?: run {
-                    if (!prefSuggestScreenshots) return@run null
-                    val cutoff = (System.currentTimeMillis() / 1000L) - 180L
-                    val shot = clipboardImageStore.findRecentScreenshot(cutoff) ?: return@run null
-                    ClipboardUriCandidate(
-                        uri = shot.uri,
-                        mimeType = shot.mimeType,
-                        isScreenshot = true,
-                        sourceKey = shot.sourceKey
-                    )
-                }
+                var cached: CachedClipboardImage? = if (clipImageCandidate != null) {
+                    resolveOrIngestCandidate(clipImageCandidate)
+                } else null
 
-                if (rawCandidate == null) return@withContext null
-                if (rawCandidate.sourceKey == lastConsumedImageKey || rawCandidate.sourceKey == dismissedScreenshotKey) {
-                    return@withContext null
-                }
-
-                // Reuse existing entry if already cached, otherwise ingest via FileProvider
-                val existingEntry = clipboardHistoryManager.getEntries()
-                    .firstOrNull { it.isImage && it.sourceKey == rawCandidate.sourceKey }
-                val cached = if (existingEntry?.imageFileName != null) {
-                    val uri = clipboardImageStore.getContentUri(existingEntry.imageFileName)
-                    if (uri != null) {
-                        CachedClipboardImage(
-                            fileName = existingEntry.imageFileName,
-                            contentUri = uri,
-                            mimeType = existingEntry.mimeType ?: rawCandidate.mimeType,
-                            isScreenshot = existingEntry.isScreenshot,
-                            sourceKey = rawCandidate.sourceKey,
-                            timestamp = existingEntry.timestamp
+                if (cached == null && prefSuggestScreenshots) {
+                    val cutoff = (System.currentTimeMillis() / 1000L) - 300L
+                    val shot = clipboardImageStore.findRecentScreenshot(cutoff)
+                    if (shot != null) {
+                        val shotCandidate = ClipboardUriCandidate(
+                            uri = shot.uri,
+                            mimeType = shot.mimeType,
+                            isScreenshot = true,
+                            sourceKey = shot.sourceKey
                         )
-                    } else null
-                } else {
-                    val ingested = clipboardImageStore.ingestFromUri(
-                        sourceUri = rawCandidate.uri,
-                        mimeType = rawCandidate.mimeType,
-                        isScreenshot = rawCandidate.isScreenshot,
-                        sourceKey = rawCandidate.sourceKey
-                    )
-                    if (ingested != null) {
-                        clipboardHistoryManager.addImageEntry(
-                            fileName = ingested.fileName,
-                            mimeType = ingested.mimeType,
-                            isScreenshot = ingested.isScreenshot,
-                            sourceKey = ingested.sourceKey
-                        )
+                        cached = resolveOrIngestCandidate(shotCandidate)
                     }
-                    ingested
-                } ?: return@withContext null
+                }
+
+                if (cached == null) return@withContext null
 
                 val thumb = clipboardImageStore.loadThumbnail(cached.fileName, 96)
                 Pair(cached, thumb)
             }
 
-            if (!isInputViewShown || composingBuffer.isNotEmpty() || inlineAutofillManager.hasSuggestions()) {
+            val viewVisible = isInputViewShown || (::keyboardRoot.isInitialized && keyboardRoot.isShown)
+            if (!viewVisible || composingBuffer.isNotEmpty() || inlineAutofillManager.hasSuggestions()) {
                 return@launch
             }
 
@@ -1564,7 +1754,11 @@ class StitchKeyboardService : InputMethodService() {
         updateTopStripVisibility()
     }
 
-    private fun scheduleAsyncPrediction(word: String, previousWord: String? = lastCommittedWord) {
+    private fun scheduleAsyncPrediction(
+        word: String,
+        previousWord: String? = lastCommittedWord,
+        prevPrevWord: String? = secondLastCommittedWord
+    ) {
         if (!::keyboardRoot.isInitialized) return
         val editorInfo = currentInputEditorInfo
         if (editorInfo != null && isPasswordField(editorInfo)) {
@@ -1576,6 +1770,10 @@ class StitchKeyboardService : InputMethodService() {
         val calc = InlineCalculatorEngine.tryEvaluate(beforeText)
         if (calc != null) {
             predictionJob?.cancel()
+            if (ghostTextManager.hasActiveGhost()) {
+                ghostTextManager.clearGhostText(currentInputConnection) { delta -> localEditCount += delta }
+                syncGhostPlaneFlag()
+            }
             updateSuggestionView(suggestion1, calc.expression)
             updateSuggestionView(suggestion2, "= ${calc.formatted}")
             updateSuggestionView(suggestion3, calc.formatted)
@@ -1587,6 +1785,10 @@ class StitchKeyboardService : InputMethodService() {
             aiWatcherJob?.cancel()
             predictionJob?.cancel()
             activeAiSuggestion = null
+            if (ghostTextManager.hasActiveGhost()) {
+                ghostTextManager.clearGhostText(currentInputConnection) { delta -> localEditCount += delta }
+                syncGhostPlaneFlag()
+            }
             updateSuggestionView(suggestion1, "@corrigir")
             updateSuggestionView(suggestion2, "@versiculo")
             updateSuggestionView(suggestion3, "@ia")
@@ -1603,9 +1805,13 @@ class StitchKeyboardService : InputMethodService() {
         if (word.isEmpty()) {
             predictionJob?.cancel()
             lastQueriedWord = ""
+            if (ghostTextManager.hasActiveGhost()) {
+                ghostTextManager.clearGhostText(currentInputConnection) { delta -> localEditCount += delta }
+                syncGhostPlaneFlag()
+            }
             if (!previousWord.isNullOrEmpty()) {
                 predictionJob = scope.launch(Dispatchers.Default) {
-                    val predictions = predictionEngine.getPredictions("", previousWord)
+                    val predictions = predictionEngine.getPredictions("", previousWord, prevPrevWord)
                     val (left, center, right) = when (predictions.size) {
                         0 -> Triple("", "", "")
                         1 -> Triple("", predictions[0], "")
@@ -1644,6 +1850,10 @@ class StitchKeyboardService : InputMethodService() {
         val matchingSnippets = snippetManager.findMatchingSnippets(word)
         if (matchingSnippets.isNotEmpty()) {
             predictionJob?.cancel()
+            if (ghostTextManager.hasActiveGhost()) {
+                ghostTextManager.clearGhostText(currentInputConnection) { delta -> localEditCount += delta }
+                syncGhostPlaneFlag()
+            }
             val exactMatch = matchingSnippets.find { it.first.equals(word, ignoreCase = true) }
 
             if (exactMatch != null) {
@@ -1678,15 +1888,22 @@ class StitchKeyboardService : InputMethodService() {
             return
         }
 
-        val queryKey = if (!previousWord.isNullOrEmpty()) "$previousWord|$word" else word
+        val queryKey = "${prevPrevWord.orEmpty()}|${previousWord.orEmpty()}|$word"
         if (queryKey == lastQueriedWord && word.isNotEmpty()) {
             return
         }
         lastQueriedWord = queryKey
 
+        val ghostAllowed = prefGhostTyping && word.length >= 2 &&
+            !isIncognitoActive && !isPrivateOrPassword(currentInputEditorInfo)
+
         predictionJob?.cancel()
         predictionJob = scope.launch(Dispatchers.Default) {
-            val predictions = predictionEngine.getPredictions(word, previousWord)
+            val predictions = predictionEngine.getPredictions(word, previousWord, prevPrevWord)
+            val ghostCandidate = if (ghostAllowed) {
+                predictionEngine.getGhostCompletion(word, previousWord, prevPrevWord)
+            } else null
+
             val (left, center, right) = when (predictions.size) {
                 0 -> Triple("", "", "")
                 1 -> Triple("", predictions[0], "")
@@ -1700,6 +1917,17 @@ class StitchKeyboardService : InputMethodService() {
                 updateSuggestionView(suggestion1, left)
                 updateSuggestionView(suggestion2, center)
                 updateSuggestionView(suggestion3, right)
+                if (ghostCandidate != null && composingBuffer.toString().equals(word, ignoreCase = true)) {
+                    ghostTextManager.updateGhostText(currentInputConnection, word, ghostCandidate.fullWord) { delta ->
+                        localEditCount += delta
+                    }
+                } else if (ghostTextManager.hasActiveGhost()) {
+                    ghostTextManager.clearGhostText(currentInputConnection) { delta ->
+                        localEditCount += delta
+                    }
+                }
+                syncGhostPlaneFlag()
+
                 val hasSuggestions = center.isNotEmpty() || left.isNotEmpty() || right.isNotEmpty()
                 if (isIncognitoActive) {
                     dragPill?.alpha = 0f
@@ -1848,6 +2076,10 @@ class StitchKeyboardService : InputMethodService() {
             updateSuggestionView(suggestion3, "✕", hideWhenEmpty = false)
             updateTopStripVisibility()
 
+            val styleDirective = if (prefAdaptiveAiEvolution && !isIncognitoActive && !isPrivateOrPassword(currentInputEditorInfo)) {
+                predictionEngine.adaptationManager.buildAiStyleDirective()
+            } else null
+
             val result = withContext(Dispatchers.IO) {
                 ParticipativeAiEngine.processText(
                     textBefore = checkBefore,
@@ -1855,7 +2087,8 @@ class StitchKeyboardService : InputMethodService() {
                     selectedText = null,
                     isPassiveModeEnabled = false,
                     provider = prefAiProvider,
-                    apiKey = apiKey
+                    apiKey = apiKey,
+                    styleDirective = styleDirective
                 )
             }
 
@@ -1983,6 +2216,10 @@ class StitchKeyboardService : InputMethodService() {
         updateSuggestionView(suggestion3, "✕", hideWhenEmpty = false)
         updateTopStripVisibility()
 
+        val styleDirective = if (prefAdaptiveAiEvolution && !isIncognitoActive && !isPrivateOrPassword(currentInputEditorInfo)) {
+            predictionEngine.adaptationManager.buildAiStyleDirective()
+        } else null
+
         aiWatcherJob = scope.launch(Dispatchers.Main) {
             val result = withContext(Dispatchers.IO) {
                 ParticipativeAiEngine.processText(
@@ -1993,7 +2230,8 @@ class StitchKeyboardService : InputMethodService() {
                     provider = prefAiProvider,
                     apiKey = apiKey,
                     minPassiveLength = 2,
-                    allowTrailingSentence = true
+                    allowTrailingSentence = true,
+                    styleDirective = styleDirective
                 )
             }
 
@@ -2080,6 +2318,10 @@ class StitchKeyboardService : InputMethodService() {
         aiInfoDismissRunnable = null
         lastQueriedWord = ""
         activeAiSuggestion = null
+        if (ghostTextManager.hasActiveGhost()) {
+            ghostTextManager.clearGhostText(currentInputConnection) { delta -> localEditCount += delta }
+            syncGhostPlaneFlag()
+        }
         configureAiBannerLayout(false)
         updateSuggestionView(suggestion1, "")
         updateSuggestionView(suggestion2, "")
@@ -2182,6 +2424,12 @@ class StitchKeyboardService : InputMethodService() {
             unregisterScreenshotObserver()
             clipboardCheckJob?.cancel()
             hideKeyPopup()
+            if (ghostTextManager.hasActiveGhost()) {
+                ghostTextManager.clearGhostText(currentInputConnection) { delta -> localEditCount += delta }
+            } else {
+                ghostTextManager.clearGhostText(currentInputConnection)
+            }
+            tesseraKeyPlane?.hasActiveGhostText = false
             if (::inlineAutofillManager.isInitialized) {
                 inlineAutofillManager.clear(inlineAutofillScrollable, inlineAutofillPinned)
             }
@@ -2191,6 +2439,10 @@ class StitchKeyboardService : InputMethodService() {
             lastAutocorrection = null
             lastUndoneWord = null
             lastCommittedWord = null
+            secondLastCommittedWord = null
+            justCommittedGlide = false
+            lastGlideCommittedLength = 0
+            lastGlideCommittedRaw = null
             lastClipboardText = null
             lastClipboardImage = null
             composingBuffer.setLength(0)
@@ -2291,6 +2543,27 @@ class StitchKeyboardService : InputMethodService() {
         }
     }
 
+    override fun onWindowShown() {
+        super.onWindowShown()
+        if (::keyboardRoot.isInitialized &&
+            keyboardRoot.visibility == View.VISIBLE &&
+            composingBuffer.isEmpty() &&
+            clipboardContainer?.visibility != View.VISIBLE &&
+            !isIncognitoActive
+        ) {
+            if (clipboardCheckJob?.isActive != true) {
+                checkAndShowClipboardSuggestions()
+            }
+            if (prefSuggestScreenshots && lastClipboardImage == null) {
+                mainHandler.postDelayed({
+                    if (isInputViewShown && composingBuffer.isEmpty() && lastClipboardImage == null && clipboardContainer?.visibility != View.VISIBLE) {
+                        checkAndShowClipboardSuggestions()
+                    }
+                }, 1100L)
+            }
+        }
+    }
+
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         try {
             if (serviceJob.isCancelled) {
@@ -2331,11 +2604,21 @@ class StitchKeyboardService : InputMethodService() {
             lastAutocorrection = null
             lastUndoneWord = null
             lastCommittedWord = null
+            secondLastCommittedWord = null
+            justCommittedGlide = false
+            lastGlideCommittedLength = 0
+            lastGlideCommittedRaw = null
             ghostTextManager.onStartInput(info)
+            ghostTextManager.isEnabled = prefGhostTyping && !isIncognitoActive && !isPrivateOrPassword(info)
+            syncGhostPlaneFlag()
             lastQueriedWord = ""
             composingBuffer.setLength(0)
             updateTrieNextMask()
-            exitEmojiSearchMode()
+            if (isEmojiSearchMode) {
+                exitEmojiSearchMode()
+            } else {
+                emojiSearchModeContainer?.visibility = View.GONE
+            }
             suggestionContainer?.visibility = View.VISIBLE
 
             val prefTheme = getSharedPreferences("StitchPrefs", Context.MODE_PRIVATE).getString("KEYBOARD_THEME", "Dark") ?: "Dark"
@@ -2353,7 +2636,6 @@ class StitchKeyboardService : InputMethodService() {
             lastSpaceTime = 0L
             syncPlaneShiftState()
             updateEnterKeyAction(info)
-            checkAndShowClipboardSuggestions()
             scheduleAsyncPrediction(composingBuffer.toString())
 
             val rawScale = getSharedPreferences("StitchPrefs", Context.MODE_PRIVATE).getFloat("KEYBOARD_SCALE", 1.0f)
@@ -2455,9 +2737,15 @@ class StitchKeyboardService : InputMethodService() {
             }
         }
 
-        view.findViewById<View>(R.id.num_key_enter)?.setOnClickListener {
-            handleEnter()
-            triggerVibration(isSpecial = true)
+        view.findViewById<View>(R.id.num_key_enter)?.apply {
+            setOnClickListener {
+                handleEnter()
+                triggerVibration(isSpecial = true)
+            }
+            setOnLongClickListener {
+                handleEnterLongPress()
+                true
+            }
         }
 
         view.findViewById<View>(R.id.num_key_abc)?.setOnClickListener {
@@ -2569,11 +2857,21 @@ class StitchKeyboardService : InputMethodService() {
         plane.isFlickAccentsEnabled = prefFlickAccents
         plane.isSwipeDownHideEnabled = prefSwipeDownHide
         plane.showKeyPopup = prefKeyPopup
+        plane.preferEnterNewline = isEnterNewlineEffective(currentInputEditorInfo)
+        plane.hasActiveGhostText = ghostTextManager.hasActiveGhost()
 
         plane.listener = object : TesseraKeyPlaneView.KeyPlaneListener {
             override fun onChar(char: String) {
                 handleCharacterClick(char)
                 updateTrieNextMask()
+            }
+
+            override fun onCharTapOffset(char: Char, dxRatio: Float, dyRatio: Float) {
+                if (!isIncognitoActive && isWordLearningEnabled && !isPrivateOrPassword(currentInputEditorInfo)) {
+                    if (kotlin.math.abs(dxRatio) < 0.8f && kotlin.math.abs(dyRatio) < 0.8f) {
+                        predictionEngine.adaptationManager.recordTapOffset(char, dxRatio, dyRatio)
+                    }
+                }
             }
 
             override fun onBackspace() {
@@ -2614,8 +2912,18 @@ class StitchKeyboardService : InputMethodService() {
                 updateTrieNextMask()
             }
 
+            override fun onAcceptGhostText() {
+                handleAcceptGhostText()
+                updateTrieNextMask()
+            }
+
             override fun onEnter() {
                 handleEnter()
+                updateTrieNextMask()
+            }
+
+            override fun onEnterLongPress() {
+                handleEnterLongPress()
                 updateTrieNextMask()
             }
 
@@ -2641,8 +2949,23 @@ class StitchKeyboardService : InputMethodService() {
                 handleTrackpadMovement(deltaSteps, isSelecting)
             }
 
+            override fun onGlideStartPath(points: List<TrajectoryPoint>) {
+                if (!prefGlideTyping) return
+                swipeTrailView?.fadeAndClear()
+                swipeTrajectory.clear()
+                for (pt in points) {
+                    swipeTrajectory.add(pt)
+                    swipeTrailView?.addPoint(pt.x, pt.y)
+                }
+                glidePrePopulated = points.isNotEmpty()
+            }
+
             override fun onGlideStart(x: Float, y: Float) {
                 if (!prefGlideTyping) return
+                if (glidePrePopulated) {
+                    glidePrePopulated = false
+                    return
+                }
                 swipeTrailView?.fadeAndClear()
                 swipeTrajectory.clear()
                 swipeTrajectory.add(TrajectoryPoint(x, y, SystemClock.uptimeMillis()))
@@ -2657,6 +2980,7 @@ class StitchKeyboardService : InputMethodService() {
             }
 
             override fun onGlideEnd() {
+                glidePrePopulated = false
                 if (!prefGlideTyping) return
                 swipeTrailView?.fadeAndClear()
                 commitGlideGesture()
@@ -2746,6 +3070,14 @@ class StitchKeyboardService : InputMethodService() {
             return
         }
         val ic = currentInputConnection
+        if (ghostTextManager.hasActiveGhost()) {
+            ghostTextManager.clearGhostText(ic) { delta -> localEditCount += delta }
+            syncGhostPlaneFlag()
+        }
+        justCommittedGlide = false
+        lastGlideCommittedLength = 0
+        lastGlideCommittedRaw = null
+
         val editorInfo = currentInputEditorInfo
         val lastWord = composingBuffer.toString()
         val centerCandidate = suggestion2?.text?.toString()?.trim() ?: ""
@@ -2770,6 +3102,7 @@ class StitchKeyboardService : InputMethodService() {
                 ic?.endBatchEdit()
                 composingBuffer.setLength(0)
                 lastCommittedWord = null
+                secondLastCommittedWord = null
                 justCommittedSpace = true
                 lastAutocorrection = null
                 clearPredictionsUi()
@@ -2789,12 +3122,15 @@ class StitchKeyboardService : InputMethodService() {
             justCommittedSpace = true
             lastAutocorrection = null
             lastCommittedWord = null
+            secondLastCommittedWord = null
             return
         }
         lastSpaceTime = now
         justCommittedSpace = true
 
-        val directAutocorrect = if (lastWord.length in 2..30) predictionEngine.getTopAutocorrect(lastWord, lastCommittedWord) else null
+        val directAutocorrect = if (lastWord.length in 2..30) {
+            predictionEngine.getTopAutocorrect(lastWord, lastCommittedWord, secondLastCommittedWord)
+        } else null
         val candidateToUse = directAutocorrect ?: centerCandidate
 
         val doAutocorrect = shouldAutocorrect(editorInfo) &&
@@ -2810,32 +3146,13 @@ class StitchKeyboardService : InputMethodService() {
             ic?.commitText("$candidateToUse ", 1)
             ic?.endBatchEdit()
             lastAutocorrection = LastAutocorrection(lastWord, candidateToUse)
-
-            if (!isIncognitoActive && isWordLearningEnabled && !isPrivateOrPassword(currentInputEditorInfo)) {
-                val prev = lastCommittedWord
-                scope.launch(Dispatchers.Default) {
-                    if (prev != null && prev != candidateToUse) {
-                        predictionEngine.learnBigram(prev, candidateToUse)
-                    }
-                    predictionEngine.learnWord(candidateToUse)
-                }
-            }
-            lastCommittedWord = candidateToUse
+            recordWordCommitted(candidateToUse, isExplicitlyChosen = false)
         } else {
             localEditCount++
             ic?.commitText(" ", 1)
             lastAutocorrection = null
             if (lastWord.isNotEmpty()) {
-                if (!isIncognitoActive && isWordLearningEnabled && !isPrivateOrPassword(currentInputEditorInfo)) {
-                    val prev = lastCommittedWord
-                    scope.launch(Dispatchers.Default) {
-                        if (prev != null && prev != lastWord) {
-                            predictionEngine.learnBigram(prev, lastWord)
-                        }
-                        predictionEngine.learnWord(lastWord)
-                    }
-                }
-                lastCommittedWord = lastWord
+                recordWordCommitted(lastWord, isExplicitlyChosen = false)
             }
         }
         composingBuffer.setLength(0)
@@ -2905,8 +3222,10 @@ class StitchKeyboardService : InputMethodService() {
         if (keyBounds.isEmpty() || swipeTrajectory.size < 4) return
 
         val copy = ArrayList(swipeTrajectory)
+        val w1 = lastCommittedWord
+        val w0 = secondLastCommittedWord
         scope.launch(Dispatchers.Default) {
-            val candidates = predictionEngine.getSwipePredictions(copy, keyBounds, lastCommittedWord)
+            val candidates = predictionEngine.getSwipePredictions(copy, keyBounds, w1, w0)
             if (candidates.isNotEmpty()) {
                 withContext(Dispatchers.Main) {
                     updateSuggestionView(suggestion1, candidates.getOrElse(1) { "" })
@@ -2924,8 +3243,10 @@ class StitchKeyboardService : InputMethodService() {
         if (keyBounds.isEmpty() || swipeTrajectory.size < 3) return
 
         val copy = ArrayList(swipeTrajectory)
+        val w1 = lastCommittedWord
+        val w0 = secondLastCommittedWord
         scope.launch(Dispatchers.Default) {
-            val candidates = predictionEngine.getSwipePredictions(copy, keyBounds, lastCommittedWord)
+            val candidates = predictionEngine.getSwipePredictions(copy, keyBounds, w1, w0)
             withContext(Dispatchers.Main) {
                 if (candidates.isNotEmpty()) {
                     if (isEmojiSearchMode) {
@@ -2937,6 +3258,10 @@ class StitchKeyboardService : InputMethodService() {
                     val best = if (isShifted) bestRaw.replaceFirstChar { it.uppercase() } else bestRaw
                     val ic = currentInputConnection
                     if (ic != null) {
+                        if (ghostTextManager.hasActiveGhost()) {
+                            ghostTextManager.clearGhostText(ic) { delta -> localEditCount += delta }
+                            syncGhostPlaneFlag()
+                        }
                         ic.beginBatchEdit()
                         localEditCount++
                         ic.commitText("$best ", 1)
@@ -2947,9 +3272,14 @@ class StitchKeyboardService : InputMethodService() {
                             isShifted = false
                             syncPlaneShiftState()
                         }
-                        lastCommittedWord = bestRaw.lowercase()
                         composingBuffer.setLength(0)
                         justCommittedSpace = true
+                        justCommittedGlide = true
+                        lastGlideCommittedLength = best.length + 1
+                        lastGlideCommittedRaw = bestRaw
+                        lastAutocorrection = null
+                        lastUndoneWord = null
+                        recordWordCommitted(bestRaw, isExplicitlyChosen = false)
                         if (candidates.size > 1) {
                             updateSuggestionView(suggestion1, candidates[0])
                             updateSuggestionView(suggestion2, candidates[1])
@@ -3437,6 +3767,7 @@ class StitchKeyboardService : InputMethodService() {
                 if (selectedSuggestion.isEmpty() || selectedSuggestion == "📋 Atalho") return@OnClickListener
 
                 if (selectedSuggestion.startsWith("↩ Desfazer")) {
+                    val wasAiUndo = lastAiReplacedText != null
                     val toRestore = lastAiReplacedText ?: lastSwipeDeletedText ?: ""
                     if (toRestore.isNotEmpty()) {
                         val ic = currentInputConnection
@@ -3450,6 +3781,13 @@ class StitchKeyboardService : InputMethodService() {
                         triggerVibration()
                         playClickFeedback()
                     }
+                    if (wasAiUndo && prefAdaptiveAiEvolution && !isIncognitoActive && !isPrivateOrPassword(currentInputEditorInfo)) {
+                        val origLen = toRestore.length
+                        val suggLen = lastAiInsertedLength
+                        scope.launch(Dispatchers.Default) {
+                            predictionEngine.adaptationManager.recordAiOutcome(accepted = false, originalLen = origLen, suggestedLen = suggLen)
+                        }
+                    }
                     lastAiReplacedText = null
                     lastAiInsertedLength = 0
                     lastSwipeDeletedText = null
@@ -3461,6 +3799,18 @@ class StitchKeyboardService : InputMethodService() {
                     if (v == suggestion3 && selectedSuggestion == "✕") {
                         aiWatcherJob?.cancel()
                         aiInfoDismissRunnable?.let { mainHandler.removeCallbacks(it) }
+                        val dismissedAi = activeAiSuggestion
+                        if (dismissedAi != null && !dismissedAi.isError &&
+                            prefAdaptiveAiEvolution && !isIncognitoActive && !isPrivateOrPassword(currentInputEditorInfo)
+                        ) {
+                            scope.launch(Dispatchers.Default) {
+                                predictionEngine.adaptationManager.recordAiOutcome(
+                                    accepted = false,
+                                    originalLen = dismissedAi.originalText.length,
+                                    suggestedLen = dismissedAi.suggestionText.length
+                                )
+                            }
+                        }
                         activeAiSuggestion = null
                         clearPredictionsUi()
                         triggerVibration()
@@ -3521,6 +3871,14 @@ class StitchKeyboardService : InputMethodService() {
                         ic.commitText(textToCommit, 1)
                         ic.endBatchEdit()
 
+                        if (prefAdaptiveAiEvolution && !isIncognitoActive && !isPrivateOrPassword(currentInputEditorInfo)) {
+                            val origLen = aiResult.originalText.length
+                            val suggLen = aiResult.suggestionText.length
+                            scope.launch(Dispatchers.Default) {
+                                predictionEngine.adaptationManager.recordAiOutcome(accepted = true, originalLen = origLen, suggestedLen = suggLen)
+                            }
+                        }
+
                         triggerVibration()
                         playClickFeedback()
                         lastAiReplacedText = aiResult.originalText
@@ -3549,10 +3907,27 @@ class StitchKeyboardService : InputMethodService() {
                 }
 
                 val ic = currentInputConnection ?: return@OnClickListener
+                if (ghostTextManager.hasActiveGhost()) {
+                    ghostTextManager.clearGhostText(ic) { delta -> localEditCount += delta }
+                    syncGhostPlaneFlag()
+                }
                 val textBefore = ic.getTextBeforeCursor(50, 0)?.toString() ?: ""
                 val tokenBefore = textBefore.takeLastWhile { !it.isWhitespace() }
-                val prefixLen = if (tokenBefore.isNotEmpty()) tokenBefore.length else composingBuffer.length
-                val expansion = snippetManager.findExpansion(selectedSuggestion) ?: selectedSuggestion
+                val isReplacingGlide = justCommittedGlide && lastGlideCommittedLength > 0 && composingBuffer.isEmpty()
+                val prefixLen = when {
+                    isReplacingGlide -> lastGlideCommittedLength
+                    tokenBefore.isNotEmpty() -> tokenBefore.length
+                    else -> composingBuffer.length
+                }
+                val rawExpansion = snippetManager.findExpansion(selectedSuggestion) ?: selectedSuggestion
+                val expansion = if (isReplacingGlide && lastGlideCommittedRaw != null &&
+                    lastGlideCommittedLength > 1 &&
+                    textBefore.trimEnd().takeLast(lastGlideCommittedRaw!!.length).firstOrNull()?.isUpperCase() == true
+                ) {
+                    rawExpansion.replaceFirstChar { it.uppercase() }
+                } else {
+                    rawExpansion
+                }
 
                 ic.beginBatchEdit()
                 if (prefixLen > 0) ic.deleteSurroundingText(prefixLen, 0)
@@ -3562,13 +3937,27 @@ class StitchKeyboardService : InputMethodService() {
 
                 val isSnippet = snippetManager.findExpansion(selectedSuggestion) != null ||
                     snippetManager.findExpansion(tokenBefore) != null
-                if (!isSnippet && !isIncognitoActive && isWordLearningEnabled && !isPrivateOrPassword(currentInputEditorInfo)) {
-                    val prev = lastCommittedWord
-                    scope.launch(Dispatchers.Default) {
-                        if (prev != null && prev != selectedSuggestion) {
-                            predictionEngine.learnBigram(prev, selectedSuggestion)
+                if (isReplacingGlide) {
+                    lastGlideCommittedLength = expansion.length + 1
+                    lastGlideCommittedRaw = expansion
+                    if (!isSnippet && !isIncognitoActive && isWordLearningEnabled && !isPrivateOrPassword(currentInputEditorInfo)) {
+                        val prevBeforeGlide = secondLastCommittedWord
+                        scope.launch(Dispatchers.Default) {
+                            if (!prevBeforeGlide.isNullOrEmpty() && !prevBeforeGlide.equals(expansion, ignoreCase = true)) {
+                                predictionEngine.learnBigram(prevBeforeGlide, expansion)
+                            }
+                            predictionEngine.learnWord(expansion, isExplicitlyChosen = true)
                         }
-                        predictionEngine.learnWord(selectedSuggestion)
+                    }
+                    lastCommittedWord = expansion.lowercase()
+                } else {
+                    justCommittedGlide = false
+                    lastGlideCommittedLength = 0
+                    lastGlideCommittedRaw = null
+                    if (!isSnippet) {
+                        recordWordCommitted(expansion, isExplicitlyChosen = true)
+                    } else {
+                        lastCommittedWord = expansion
                     }
                 }
 
@@ -3577,7 +3966,6 @@ class StitchKeyboardService : InputMethodService() {
                 lastClipboardText = null
                 lastClipboardImage = null
                 justCommittedSpace = true
-                lastCommittedWord = expansion
                 composingBuffer.setLength(0)
                 updateTrieNextMask()
                 playClickFeedback()
@@ -3673,6 +4061,29 @@ class StitchKeyboardService : InputMethodService() {
         }
     }
 
+    private fun handleAcceptGhostText() {
+        val ic = currentInputConnection ?: return
+        val accepted = ghostTextManager.acceptGhostText(ic) { delta -> localEditCount += delta }
+        syncGhostPlaneFlag()
+        if (accepted != null) {
+            triggerVibration(isSpecial = false)
+            playClickFeedback(isSpecial = false)
+            if (isShifted && !isCapsLock) {
+                isShifted = false
+                syncPlaneShiftState()
+            }
+            composingBuffer.setLength(0)
+            justCommittedSpace = true
+            justCommittedGlide = false
+            lastGlideCommittedLength = 0
+            lastGlideCommittedRaw = null
+            lastAutocorrection = null
+            lastUndoneWord = null
+            recordWordCommitted(accepted.fullWord, isExplicitlyChosen = true)
+            scheduleAsyncPrediction("", accepted.fullWord.lowercase())
+        }
+    }
+
     private fun handleCharacterClickInternal(baseChar: String) {
         if (isEmojiSearchMode) {
             emojiSearchQuery += if (isShifted) baseChar.uppercase() else baseChar.lowercase()
@@ -3680,12 +4091,29 @@ class StitchKeyboardService : InputMethodService() {
             return
         }
         val ic = currentInputConnection ?: return
+        if (ghostTextManager.hasActiveGhost()) {
+            ghostTextManager.clearGhostText(ic) { delta -> localEditCount += delta }
+            syncGhostPlaneFlag()
+        }
+        justCommittedGlide = false
+        lastGlideCommittedLength = 0
+        lastGlideCommittedRaw = null
         lastAutocorrection = null
         lastUndoneWord = null
         lastClipboardText = null
         hideClipboardPill()
 
         if (isPunctuation(baseChar) && justCommittedSpace) {
+            if ((baseChar == "." || baseChar == "?" || baseChar == "!") &&
+                prefAdaptiveAiEvolution && !isIncognitoActive && !isPrivateOrPassword(currentInputEditorInfo)
+            ) {
+                val sentenceSample = (ic.getTextBeforeCursor(160, 0)?.toString() ?: "").trim()
+                if (sentenceSample.length >= 10) {
+                    scope.launch(Dispatchers.Default) {
+                        predictionEngine.adaptationManager.recordObservedSentence(sentenceSample + baseChar)
+                    }
+                }
+            }
             ic.beginBatchEdit()
             localEditCount++
             ic.deleteSurroundingText(1, 0)
@@ -3729,6 +4157,16 @@ class StitchKeyboardService : InputMethodService() {
             if (isAllWord) {
                 composingBuffer.append(charToCommit)
             } else {
+                if ((baseChar == "." || baseChar == "?") &&
+                    prefAdaptiveAiEvolution && !isIncognitoActive && !isPrivateOrPassword(currentInputEditorInfo)
+                ) {
+                    val sentenceSample = (ic.getTextBeforeCursor(160, 0)?.toString() ?: "").trim()
+                    if (sentenceSample.length >= 10) {
+                        scope.launch(Dispatchers.Default) {
+                            predictionEngine.adaptationManager.recordObservedSentence(sentenceSample)
+                        }
+                    }
+                }
                 composingBuffer.setLength(0)
                 if (baseChar == "." || baseChar == "?") {
                     setShiftState(true)
@@ -3755,14 +4193,45 @@ class StitchKeyboardService : InputMethodService() {
             return
         }
         val ic = currentInputConnection ?: return
-        ghostTextManager.clearGhostText(ic)
+        if (ghostTextManager.hasActiveGhost()) {
+            ghostTextManager.clearGhostText(ic) { delta -> localEditCount += delta }
+            syncGhostPlaneFlag()
+        } else {
+            ghostTextManager.clearGhostText(ic)
+        }
         justCommittedSpace = false
         lastSpaceTime = 0L
+
+        val selectedText = ic.getSelectedText(0)
+
+        if (justCommittedGlide && lastGlideCommittedLength > 0 && selectedText.isNullOrEmpty()) {
+            val deleteLen = lastGlideCommittedLength
+            justCommittedGlide = false
+            lastGlideCommittedLength = 0
+            lastGlideCommittedRaw = null
+            ic.beginBatchEdit()
+            localEditCount++
+            ic.deleteSurroundingText(deleteLen, 0)
+            ic.endBatchEdit()
+            composingBuffer.setLength(0)
+            lastCommittedWord = secondLastCommittedWord
+            secondLastCommittedWord = null
+            scheduleAsyncPrediction("")
+            return
+        }
 
         val autoUndo = lastAutocorrection
         if (autoUndo != null) {
             lastAutocorrection = null
             lastUndoneWord = autoUndo.originalWord
+
+            if (!isIncognitoActive && isWordLearningEnabled && !isPrivateOrPassword(currentInputEditorInfo)) {
+                val orig = autoUndo.originalWord
+                val corr = autoUndo.correctedWord
+                scope.launch(Dispatchers.Default) {
+                    predictionEngine.recordRejectedCorrection(orig, corr)
+                }
+            }
 
             ic.beginBatchEdit()
             localEditCount++
@@ -3779,7 +4248,6 @@ class StitchKeyboardService : InputMethodService() {
 
         lastAutocorrection = null
         localEditCount++
-        val selectedText = ic.getSelectedText(0)
         if (selectedText.isNullOrEmpty()) {
             ic.deleteSurroundingText(1, 0)
             if (composingBuffer.isNotEmpty()) {
@@ -3796,6 +4264,13 @@ class StitchKeyboardService : InputMethodService() {
 
     private fun deleteWordBeforeCursor(): String {
         val ic = currentInputConnection ?: return ""
+        if (ghostTextManager.hasActiveGhost()) {
+            ghostTextManager.clearGhostText(ic) { delta -> localEditCount += delta }
+            syncGhostPlaneFlag()
+        }
+        justCommittedGlide = false
+        lastGlideCommittedLength = 0
+        lastGlideCommittedRaw = null
         localEditCount++
         if (composingBuffer.isNotEmpty()) {
             val deleted = composingBuffer.toString()
@@ -3844,13 +4319,66 @@ class StitchKeyboardService : InputMethodService() {
     }
 
     private fun handleEnter() {
+        val ic = currentInputConnection
+        if (ghostTextManager.hasActiveGhost()) {
+            ghostTextManager.clearGhostText(ic) { delta -> localEditCount += delta }
+            syncGhostPlaneFlag()
+        }
+        if (prefAdaptiveAiEvolution && !isIncognitoActive && !isPrivateOrPassword(currentInputEditorInfo) && ic != null) {
+            val sentenceSample = (ic.getTextBeforeCursor(160, 0)?.toString() ?: "").trim()
+            if (sentenceSample.length >= 10) {
+                scope.launch(Dispatchers.Default) {
+                    predictionEngine.adaptationManager.recordObservedSentence(sentenceSample)
+                }
+            }
+        }
         lastAutocorrection = null
         lastUndoneWord = null
+        justCommittedGlide = false
+        lastGlideCommittedLength = 0
+        lastGlideCommittedRaw = null
+        lastCommittedWord = null
+        secondLastCommittedWord = null
         composingBuffer.setLength(0)
         clearPredictionsUi()
-        val ic = currentInputConnection ?: return
-        localEditCount++
+        if (ic == null) return
+
         val editorInfo = currentInputEditorInfo
+        if (isEnterNewlineEffective(editorInfo)) {
+            localEditCount++
+            ic.commitText("\n", 1)
+            justCommittedSpace = false
+            if (shouldAutoCapitalize(editorInfo)) {
+                setShiftState(true)
+            }
+            return
+        }
+
+        performEditorEnterAction(ic, editorInfo)
+    }
+
+    private fun handleEnterLongPress() {
+        val ic = currentInputConnection ?: return
+        if (ghostTextManager.hasActiveGhost()) {
+            ghostTextManager.clearGhostText(ic) { delta -> localEditCount += delta }
+            syncGhostPlaneFlag()
+        }
+        triggerVibration(isSpecial = true)
+        playClickFeedback(isSpecial = true)
+        lastAutocorrection = null
+        lastUndoneWord = null
+        justCommittedGlide = false
+        lastGlideCommittedLength = 0
+        lastGlideCommittedRaw = null
+        lastCommittedWord = null
+        secondLastCommittedWord = null
+        composingBuffer.setLength(0)
+        clearPredictionsUi()
+        performEditorEnterAction(ic, currentInputEditorInfo)
+    }
+
+    private fun performEditorEnterAction(ic: InputConnection, editorInfo: EditorInfo?) {
+        localEditCount++
         if (editorInfo != null) {
             val actionId = editorInfo.actionId
             val imeOptions = editorInfo.imeOptions

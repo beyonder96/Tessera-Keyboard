@@ -84,11 +84,22 @@ class ClipboardHistoryManager(
             val existingIdx = entries.indexOfFirst { it.isImage && it.sourceKey == sourceKey }
             if (existingIdx != -1) {
                 val existing = entries.removeAt(existingIdx)
-                val updated = existing.copy(timestamp = System.currentTimeMillis())
-                entries.add(0, updated)
-                if (existing.imageFileName != fileName) {
-                    imageStore?.deleteFile(fileName)
+                val existingFileExists = existing.imageFileName != null &&
+                    (imageStore == null || imageStore.getFile(existing.imageFileName).exists())
+                val updated = if (existingFileExists) {
+                    if (existing.imageFileName != fileName) {
+                        imageStore?.deleteFile(fileName)
+                    }
+                    existing.copy(timestamp = System.currentTimeMillis())
+                } else {
+                    existing.copy(
+                        imageFileName = fileName,
+                        mimeType = mimeType,
+                        isScreenshot = existing.isScreenshot || isScreenshot,
+                        timestamp = System.currentTimeMillis()
+                    )
                 }
+                entries.add(0, updated)
                 save()
                 return updated
             }

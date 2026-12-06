@@ -156,4 +156,55 @@ class TesseraUpgradeTest {
         plane.onTouchEvent(up)
         assertEquals("@", emitted)
     }
+
+    @Test
+    fun testClipboardImageStoreMimeNormalizationAndTranscoding() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = ClipboardImageStore(context)
+
+        assertEquals("image/jpeg", store.normalizeConcreteMimeType("image/jpg"))
+        assertEquals("image/png", store.normalizeConcreteMimeType("image/PNG; charset=utf-8"))
+        assertNull(store.normalizeConcreteMimeType("image/*"))
+        assertNull(store.normalizeConcreteMimeType("text/plain"))
+
+        // Create a real PNG image file and ingest it with wildcard "image/*"
+        val sampleBmp = android.graphics.Bitmap.createBitmap(16, 16, android.graphics.Bitmap.Config.ARGB_8888)
+        val sourceFile = java.io.File(context.cacheDir, "test_screenshot_source.png")
+        java.io.FileOutputStream(sourceFile).use { out ->
+            sampleBmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+        }
+        sampleBmp.recycle()
+
+        val ingested = store.ingestFromUri(
+            sourceUri = android.net.Uri.fromFile(sourceFile),
+            mimeType = "image/*",
+            isScreenshot = true,
+            sourceKey = "test:shot"
+        )
+        assertNotNull(ingested)
+        assertEquals("image/png", ingested!!.mimeType)
+        assertTrue(ingested.fileName.endsWith(".png"))
+
+        // Direct match when app accepts image/*
+        val wildcardPrepared = store.prepareForSupportedMimes(
+            fileName = ingested.fileName,
+            currentMimeType = ingested.mimeType,
+            supportedMimes = arrayOf("image/*")
+        )
+        assertNotNull(wildcardPrepared)
+        assertEquals("image/png", wildcardPrepared!!.mimeType)
+
+        // Automatic transcoding when app only accepts image/jpeg
+        val jpegPrepared = store.prepareForSupportedMimes(
+            fileName = ingested.fileName,
+            currentMimeType = ingested.mimeType,
+            supportedMimes = arrayOf("image/jpeg")
+        )
+        assertNotNull(jpegPrepared)
+        assertEquals("image/jpeg", jpegPrepared!!.mimeType)
+        assertNotEquals(ingested.contentUri, jpegPrepared.contentUri)
+
+        store.deleteFile(ingested.fileName)
+        sourceFile.delete()
+    }
 }

@@ -7,10 +7,15 @@
 
 ---
 
-## ✨ Funcionalidades Principais (v1.3.0)
+## ✨ Funcionalidades Principais (v1.4.0)
 
-* 🔐 **Preenchimento Automático Google (Inline Autofill API 30+):** Chips nativos na barra superior para senhas do Gerenciador de Senhas do Google, cartões salvos, endereços e códigos OTP via SMS, integrados ao `method.xml` e respeitando isolamento de privacidade.
+* 🎯 **Swipe Híbrido (SHARK² + Beam Search sobre Trie + 120Hz):** Decodificador espacial reformulado com `MotionEvent` histórico (120Hz), buffer pré-glide, proteção contra flick rápido de acentos, âncoras ordenadas para letras dobradas/repetidas e substituição em 1 toque pós-swipe nas pílulas ou Backspace da palavra inteira.
+* ⚡ **Predição Inteligente Best-First & Trigramas:** `TrieDictionary` guiada por `maxSubtreeFreq` sem corte alfabético, quebra automática de palavras coladas (`bomdia` $\rightarrow$ `bom dia`) e reordenação contextual por trigramas e bigramas.
+* 👻 **Ghost Typing Inline Opcional:** Sugestões fantasma em cinza translúcido após o cursor com aceitação por deslize rápido para a direita na barra de espaço e limpeza atômica em edição normal ou mudança de cursor (desativado em campos privados/senha).
+* 🧠 **IA Evolutiva Local + Estilo Personalizado:** `UserAdaptationManager` aprende localmente vocabulário frequente, sequências contextuais, offsets de toque por tecla, supressão automática de correções rejeitadas e adapta o estilo/concisão da `ParticipativeAiEngine` com isolamento total no Modo Anônimo e campos confidenciais.
+* ↩️ **Botão Enter Pula Linha Opcional:** Modo opcional para inserir `\n` ao tocar em Enter (com execução da ação do app ao segurar a tecla) e respeito a `IME_FLAG_NO_ENTER_ACTION`.
 * 🖼️ **"Colar Print" Confiável & Histórico Visual:** Pipeline com `FileProvider` e armazenamento local assíncrono (`ClipboardImageStore`), pill com miniatura na barra superior e cards de imagem fixáveis no histórico do clipboard — sem depender de URLs efêmeras ou bloqueios `IS_PENDING`.
+* 🔐 **Preenchimento Automático Google (Inline Autofill API 30+):** Chips nativos na barra superior para senhas do Gerenciador de Senhas do Google, cartões salvos, endereços e códigos OTP via SMS, integrados ao `method.xml` e respeitando isolamento de privacidade.
 * ⚡ **Motor Único 120Hz & APK Ultra-Leve (R8):** Toda a grade de teclas unificada no `TesseraKeyPlaneView` com ícones vetoriais nativos, aprendizado de vocabulário sem bloqueio de UI, `Choreographer` sob demanda e remoção de dependências ociosas + R8 (`minifyEnabled`/`shrinkResources`).
 * 🌿 **Design Humano, Suave & QWERTY / ABNT2:** Paleta escura orgânica sem animações frenéticas em repouso, textos diretos em português, alternância opcional entre QWERTY limpo (padrão) e ABNT2 (`Ç` dedicado) e aplicação de temas ao vivo sem reconstruir a view do teclado.
 * 💎 **Redesign Visual Inspirado no Tessera Core:** Interface do app e dashboard completamente remodelados no estilo minimalista Obsidian Void e Liquid Glass: cartões de agrupamento com cantos suaves de 26dp, cabeçalho serifado "Tessera." com indicador "MONOLITH IME", badges circulares táteis (40dp), controles segmentados para formato de tecla, cartões de temas com swatch visual dinâmico (incluindo Cyberpunk) e seletor cromático para rastro de deslize.
@@ -34,8 +39,8 @@ Para usar o Tessera Keyboard no seu celular sem precisar compilar o código:
 
 1. Baixe a versão mais recente clicando diretamente nos botões abaixo:
 
-   [![Baixar APK Release](https://img.shields.io/badge/Baixar-APK_Release_v1.3.0-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/beyonder96/Tessera-Keyboard/raw/main/apks/app-release-v1.3.0.apk)
-   [![Baixar APK Debug](https://img.shields.io/badge/Baixar-APK_Debug_v1.3.0-0095D5?style=for-the-badge&logo=android&logoColor=white)](https://github.com/beyonder96/Tessera-Keyboard/raw/main/apks/app-debug-v1.3.0.apk)
+   [![Baixar APK Release](https://img.shields.io/badge/Baixar-APK_Release_v1.4.0-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/beyonder96/Tessera-Keyboard/raw/main/apks/app-release-v1.4.0.apk)
+   [![Baixar APK Debug](https://img.shields.io/badge/Baixar-APK_Debug_v1.4.0-0095D5?style=for-the-badge&logo=android&logoColor=white)](https://github.com/beyonder96/Tessera-Keyboard/raw/main/apks/app-debug-v1.4.0.apk)
 3. Instale o APK no seu dispositivo (talvez seja necessário habilitar a "Instalação de Fontes Desconhecidas" nas configurações do seu aparelho).
 4. Ao final da instalação, abra o aplicativo **Tessera** ou vá até as configurações do seu Android em `Sistema > Idiomas e entrada > Teclado na tela`.
 5. Ative o Tessera Keyboard e o defina como o teclado padrão.

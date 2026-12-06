@@ -2,10 +2,16 @@ package com.example.engine
 
 import android.content.Context
 import com.example.manager.LocalDictionaryManager
+import com.example.manager.UserAdaptationManager
 import java.io.BufferedReader
 import java.io.InputStream
 import java.io.InputStreamReader
 import java.nio.charset.StandardCharsets
+
+data class GhostCandidate(
+    val fullWord: String,
+    val suffix: String
+)
 
 class PredictionEngine(
     private val localDict: LocalDictionaryManager? = null,
@@ -13,6 +19,8 @@ class PredictionEngine(
 ) {
 
     val trie = TrieDictionary()
+    val adaptationManager: UserAdaptationManager =
+        localDict?.adaptationManager ?: UserAdaptationManager(context)
 
     private val staticDictionary = listOf(
         // Pronomes e conectivos frequentes (alta prioridade)
@@ -156,8 +164,11 @@ class PredictionEngine(
             trie.insert(full, frequency = 250)
             trie.insert(abbr, frequency = 220)
         }
-        localDict?.getWords()?.forEach { word ->
+        localDict?.getManualWords()?.forEach { word ->
             trie.insert(word, frequency = 250)
+        }
+        adaptationManager.getPromotedWords().forEach { (word, freq) ->
+            trie.insert(word, frequency = freq)
         }
         prewarmPredictions()
         if (context == null) {
@@ -250,6 +261,10 @@ class PredictionEngine(
 
     @Volatile
     var isLearningEnabled: Boolean = true
+        set(value) {
+            field = value
+            adaptationManager.isEnabled = value
+        }
 
     @Volatile
     var isSmartAbbrEnabled: Boolean = true
@@ -258,22 +273,43 @@ class PredictionEngine(
         return trie.getValidNextCharsMask(prefix)
     }
 
-    fun learnWord(word: String) {
+    fun learnWord(word: String, isExplicitlyChosen: Boolean = false) {
         if (!isLearningEnabled) return
         val clean = word.trim().lowercase()
-        if (clean.length in 2..30 && clean.all { it.isLetter() }) {
-            // Insere na árvore em memória na sessão sem persistir no dicionário manual do usuário
-            trie.insert(clean, frequency = 200)
-            val normLearned = TrieDictionary.normalizeFast(clean)
-            synchronized(predictionCache) {
-                val it = predictionCache.entries.iterator()
-                while (it.hasNext()) {
-                    val key = it.next().key
-                    val typedPart = key.substringAfter('|')
-                    val normTyped = TrieDictionary.normalizeFast(typedPart)
-                    if (normTyped.isNotEmpty() && normLearned.startsWith(normTyped)) {
-                        it.remove()
-                    }
+        if (clean.length in 2..30 && clean.all { it.isLetter() || it == '-' || it == '\'' }) {
+            val count = adaptationManager.recordCommittedWord(clean, isExplicitlyChosen)
+            val freq = if (isExplicitlyChosen || count >= 2) 225 else 200
+            trie.insert(clean, frequency = freq)
+            invalidateCacheForWord(clean)
+        }
+    }
+
+    fun learnWord(word: String) {
+        learnWord(word, isExplicitlyChosen = false)
+    }
+
+    fun recordRejectedCorrection(original: String, rejectedCandidate: String) {
+        if (!isLearningEnabled) return
+        adaptationManager.recordRejectedCorrection(original, rejectedCandidate)
+        val cleanOrig = original.trim().lowercase()
+        if (cleanOrig.length in 2..30 && cleanOrig.all { it.isLetter() }) {
+            trie.insert(cleanOrig, frequency = 235)
+        }
+        synchronized(predictionCache) {
+            predictionCache.clear()
+        }
+    }
+
+    private fun invalidateCacheForWord(cleanWord: String) {
+        val normLearned = TrieDictionary.normalizeFast(cleanWord)
+        synchronized(predictionCache) {
+            val it = predictionCache.entries.iterator()
+            while (it.hasNext()) {
+                val key = it.next().key
+                val typedPart = key.substringAfterLast('|')
+                val normTyped = TrieDictionary.normalizeFast(typedPart)
+                if (normTyped.isNotEmpty() && normLearned.startsWith(normTyped)) {
+                    it.remove()
                 }
             }
         }
@@ -327,20 +363,38 @@ class PredictionEngine(
         "vcs" to "têm"
     )
 
-    fun learnBigram(w1: String, w2: String) {
+    fun learnBigram(w1: String, w2: String, prevPrev: String? = null) {
         if (!isLearningEnabled) return
-        localDict?.learnBigram(w1, w2)
+        if (localDict != null) {
+            localDict.learnBigram(w1, w2, prevPrev)
+        } else {
+            adaptationManager.recordTransition(prevPrev, w1, w2)
+        }
+    }
+
+    fun learnBigram(w1: String, w2: String) {
+        learnBigram(w1, w2, null)
     }
 
     fun getPredictions(currentWord: String, previousWord: String? = null): List<String> {
+        return getPredictions(currentWord, previousWord, null)
+    }
+
+    fun getPredictions(
+        currentWord: String,
+        previousWord: String? = null,
+        prevPrevWord: String? = null
+    ): List<String> {
         val clean = currentWord.trim()
         val cleanPrev = previousWord?.trim()?.lowercase()
+        val cleanPrevPrev = prevPrevWord?.trim()?.lowercase()
+
         if (clean.isBlank()) {
             if (!cleanPrev.isNullOrEmpty()) {
-                // 1. Tenta bigramas aprendidos do próprio usuário no LocalDictionary
-                val userNextWords = localDict?.getPredictedNextWords(cleanPrev) ?: emptyList()
+                val adaptiveNext = adaptationManager.getContextualNextWords(cleanPrev, cleanPrevPrev, maxCount = 3)
+                val localNext = localDict?.getPredictedNextWords(cleanPrev, cleanPrevPrev) ?: emptyList()
                 val staticNextWords = bigramNextWordMap[cleanPrev] ?: emptyList()
-                val combined = (userNextWords + staticNextWords).distinct().take(3)
+                val combined = (adaptiveNext + localNext + staticNextWords).distinct().take(3)
                 if (combined.isNotEmpty()) {
                     return combined
                 }
@@ -348,20 +402,60 @@ class PredictionEngine(
             return listOf("eu", "o", "que")
         }
 
-        val cacheKey = if (!cleanPrev.isNullOrEmpty()) "$cleanPrev|$clean" else clean
+        val cacheKey = buildString {
+            if (!cleanPrevPrev.isNullOrEmpty()) append(cleanPrevPrev).append('|')
+            if (!cleanPrev.isNullOrEmpty()) append(cleanPrev).append('|')
+            append(clean)
+        }
 
         synchronized(predictionCache) {
             predictionCache[cacheKey]
         }?.let { return it }
 
-        val result = computePredictions(clean, cleanPrev)
+        val result = computePredictions(clean, cleanPrev, cleanPrevPrev)
         synchronized(predictionCache) {
             predictionCache[cacheKey] = result
         }
         return result
     }
 
-    private fun computePredictions(clean: String, previousWord: String? = null): List<String> {
+    fun getGhostCompletion(
+        currentWord: String,
+        previousWord: String? = null,
+        prevPrevWord: String? = null
+    ): GhostCandidate? {
+        val clean = currentWord.trim()
+        if (clean.length < 2 || clean.length >= 24) return null
+
+        val preds = getPredictions(clean, previousWord, prevPrevWord)
+        if (preds.isEmpty()) return null
+
+        val normTyped = TrieDictionary.normalizeFast(clean)
+        for (candidate in preds) {
+            // Only show inline suffix when literal prefix matches so cursor suffix stays seamless
+            if (!candidate.startsWith(clean, ignoreCase = true)) continue
+            if (candidate.length - clean.length < 2) continue
+
+            val entry = trie.findExactWord(candidate)
+            val freq = entry?.frequency ?: 0
+            val userBoost = adaptationManager.getUserWordBoost(candidate)
+            val contextBoost = adaptationManager.getContextTransitionBoost(candidate, previousWord, prevPrevWord)
+
+            if (freq >= 140 || userBoost >= 0.7f || contextBoost >= 0.7f || normTyped.length >= 4) {
+                val suffix = candidate.substring(clean.length)
+                if (suffix.isNotEmpty()) {
+                    return GhostCandidate(fullWord = candidate, suffix = suffix)
+                }
+            }
+        }
+        return null
+    }
+
+    private fun computePredictions(
+        clean: String,
+        previousWord: String? = null,
+        prevPrevWord: String? = null
+    ): List<String> {
         val lower = clean.lowercase()
         val expansion = if (isSmartAbbrEnabled) abbreviationsMap[lower] else null
         if (expansion != null) {
@@ -392,20 +486,26 @@ class PredictionEngine(
             result.add(TrieDictionary.matchCasing(clean, accentRestored))
         }
 
-        // 2. Busca por Prefixo no Trie (até 5 candidatos)
-        var prefixSuggestions = trie.findTopSuggestions(clean, maxCount = 5, excludeExact = false)
+        // 2. Busca Best-First por Prefixo na Trie (até 8 candidatos para reranking contextual)
+        var prefixSuggestions = trie.findTopSuggestions(clean, maxCount = 8, excludeExact = false)
 
-        if (!previousWord.isNullOrEmpty() && prefixSuggestions.size > 1) {
-            val boostTarget = contextAmbiguityBoost[previousWord]
-            if (boostTarget != null) {
-                val idx = prefixSuggestions.indexOfFirst { it.equals(boostTarget, ignoreCase = true) }
-                if (idx > 0) {
-                    val reordered = prefixSuggestions.toMutableList()
-                    val target = reordered.removeAt(idx)
-                    reordered.add(0, target)
-                    prefixSuggestions = reordered
+        if (prefixSuggestions.size > 1) {
+            val boostTarget = if (!previousWord.isNullOrEmpty()) contextAmbiguityBoost[previousWord] else null
+            val staticBigrams = if (!previousWord.isNullOrEmpty()) bigramNextWordMap[previousWord] else null
+
+            prefixSuggestions = prefixSuggestions.sortedWith(
+                compareByDescending<String> { candidate ->
+                    var score = 0f
+                    val candNorm = TrieDictionary.normalizeFast(candidate)
+                    if (candNorm.length == norm.length) score += 2.2f
+                    if (candidate.equals(lower, ignoreCase = true)) score += 0.6f
+                    if (boostTarget != null && candidate.equals(boostTarget, ignoreCase = true)) score += 3.5f
+                    if (staticBigrams != null && staticBigrams.any { it.equals(candidate, ignoreCase = true) }) score += 2.0f
+                    score += adaptationManager.getContextTransitionBoost(candidate, previousWord, prevPrevWord)
+                    score += adaptationManager.getUserWordBoost(candidate)
+                    score
                 }
-            }
+            )
         }
 
         for (p in prefixSuggestions) {
@@ -420,7 +520,8 @@ class PredictionEngine(
             val proximityMatches = trie.findFuzzySuggestions(clean, maxCount = 2)
             if (proximityMatches.isNotEmpty()) {
                 val bestCorrection = proximityMatches[0]
-                if (!result.any { it.equals(bestCorrection, ignoreCase = true) }) {
+                val suppressed = adaptationManager.isAutocorrectSuppressed(clean, bestCorrection)
+                if (!suppressed && !result.any { it.equals(bestCorrection, ignoreCase = true) }) {
                     result.add(0, bestCorrection)
                 }
             }
@@ -436,11 +537,13 @@ class PredictionEngine(
 
         if (Thread.currentThread().isInterrupted) return result.take(3)
 
-        // 3. Camada Fuzzy / QWERTY Proximity complementar
+        // 3. Camada Fuzzy / QWERTY Proximity / Split Word complementar
         val fuzzySuggestions = trie.findFuzzySuggestions(clean, maxCount = 3)
         if (fuzzySuggestions.isNotEmpty()) {
             val fuzzyCandidate = fuzzySuggestions[0]
-            if (!result.any { it.equals(fuzzyCandidate, ignoreCase = true) }) {
+            if (!adaptationManager.isAutocorrectSuppressed(clean, fuzzyCandidate) &&
+                !result.any { it.equals(fuzzyCandidate, ignoreCase = true) }
+            ) {
                 result.add(0, fuzzyCandidate)
             }
             if (!result.contains(clean)) {
@@ -469,8 +572,6 @@ class PredictionEngine(
         var pIdx = 0
         for (i in 0 until norm.length) {
             val c = norm[i]
-            // Se for letra repetida consecutiva (ex: "carro", "isso", "passo"),
-            // tolera caso o usuário tenha passado apenas uma vez sobre a letra
             if (i > 0 && c == norm[i - 1]) {
                 if (pIdx < lower.length && lower[pIdx] == c) {
                     pIdx++
@@ -492,16 +593,13 @@ class PredictionEngine(
         val lower = TrieDictionary.normalizeFast(swipePattern)
         if (lower.length < 2) return emptyList()
         val firstChar = lower.first()
-        val lastChar = lower.last()
 
         val results = mutableListOf<String>()
 
-        // 1. Busca nos termos canônicos e estáticos de alta frequência
         val candidates = normalizedStatic.filter { (_, norm) ->
             matchesSwipeSubsequence(norm, lower)
         }
 
-        // Ordena pela diferença de tamanho em relação ao padrão do swipe e frequência de tamanho
         val sortedCandidates = candidates.sortedWith(
             compareBy(
                 { Math.abs(it.second.length - lower.length) },
@@ -511,7 +609,6 @@ class PredictionEngine(
 
         results.addAll(sortedCandidates)
 
-        // 2. Se não encontrou no estático, busca na Trie pelo prefixo inicial
         if (results.size < 3) {
             val trieMatches = trie.findTopSuggestions(firstChar.toString(), maxCount = 35, excludeExact = false)
             for (w in trieMatches) {
@@ -529,35 +626,57 @@ class PredictionEngine(
     fun getSwipePredictions(
         trajectory: List<TrajectoryPoint>,
         keyBounds: Map<Char, android.graphics.Rect>,
-        previousWord: String? = null
+        previousWord: String? = null,
+        prevPrevWord: String? = null
     ): List<String> {
         val converted = keyBounds.mapValues {
             KeyRect(it.value.left, it.value.top, it.value.right, it.value.bottom)
         }
-        val aiPredictions = gestureEngine.recognize(trajectory, converted, previousWord)
-        if (aiPredictions.isNotEmpty()) {
-            return aiPredictions
-        }
-        return emptyList()
+        return gestureEngine.recognize(
+            rawTrajectory = trajectory,
+            keyBounds = converted,
+            previousWord = previousWord,
+            prevPrevWord = prevPrevWord,
+            adaptationManager = adaptationManager
+        )
+    }
+
+    fun getSwipePredictions(
+        trajectory: List<TrajectoryPoint>,
+        keyBounds: Map<Char, android.graphics.Rect>,
+        previousWord: String? = null
+    ): List<String> = getSwipePredictions(trajectory, keyBounds, previousWord, null)
+
+    fun getSwipePredictionsWithKeyRects(
+        trajectory: List<TrajectoryPoint>,
+        keyBounds: Map<Char, KeyRect>,
+        previousWord: String? = null,
+        prevPrevWord: String? = null
+    ): List<String> {
+        return gestureEngine.recognize(
+            rawTrajectory = trajectory,
+            keyBounds = keyBounds,
+            previousWord = previousWord,
+            prevPrevWord = prevPrevWord,
+            adaptationManager = adaptationManager
+        )
     }
 
     fun getSwipePredictionsWithKeyRects(
         trajectory: List<TrajectoryPoint>,
         keyBounds: Map<Char, KeyRect>,
         previousWord: String? = null
-    ): List<String> {
-        val aiPredictions = gestureEngine.recognize(trajectory, keyBounds, previousWord)
-        if (aiPredictions.isNotEmpty()) {
-            return aiPredictions
-        }
-        return emptyList()
-    }
+    ): List<String> = getSwipePredictionsWithKeyRects(trajectory, keyBounds, previousWord, null)
 
     fun getSwipePrediction(swipePattern: String): String? {
         return getSwipePredictions(swipePattern).firstOrNull()
     }
 
-    fun getTopAutocorrect(word: String, previousWord: String? = null): String? {
+    fun getTopAutocorrect(
+        word: String,
+        previousWord: String? = null,
+        prevPrevWord: String? = null
+    ): String? {
         val clean = word.trim()
         if (clean.length < 2) return null
         val lower = clean.lowercase()
@@ -565,18 +684,20 @@ class PredictionEngine(
         // 1. Abreviações diretas (somente se habilitado)
         if (isSmartAbbrEnabled) {
             abbreviationsMap[lower]?.let {
-                return TrieDictionary.matchCasing(clean, it)
+                val expanded = TrieDictionary.matchCasing(clean, it)
+                if (!adaptationManager.isAutocorrectSuppressed(clean, expanded)) {
+                    return expanded
+                }
             }
         }
 
         // 2. Restauração direta de acentos essenciais com desambiguação contextual
         if (lower == "esta" && !previousWord.isNullOrEmpty()) {
             val prev = previousWord.lowercase()
-            if (prev in setOf("em", "nesta", "para", "por", "com", "sobre", "durante", "toda", "todo", "de", "da")) {
-                // Preserva demonstrativo "esta"
-            } else {
+            if (prev !in setOf("em", "nesta", "para", "por", "com", "sobre", "durante", "toda", "todo", "de", "da")) {
                 accentRestorationMap[lower]?.let {
-                    return TrieDictionary.matchCasing(clean, it)
+                    val restored = TrieDictionary.matchCasing(clean, it)
+                    if (!adaptationManager.isAutocorrectSuppressed(clean, restored)) return restored
                 }
             }
         } else if (lower == "tem" && !previousWord.isNullOrEmpty()) {
@@ -586,13 +707,18 @@ class PredictionEngine(
             }
         } else {
             accentRestorationMap[lower]?.let {
-                return TrieDictionary.matchCasing(clean, it)
+                val restored = TrieDictionary.matchCasing(clean, it)
+                if (!adaptationManager.isAutocorrectSuppressed(clean, restored)) return restored
             }
         }
 
         // 3. Consulta de predições imediatas
-        val preds = getPredictions(clean, previousWord)
+        val preds = getPredictions(clean, previousWord, prevPrevWord)
         val top = preds.firstOrNull() ?: return null
+
+        if (adaptationManager.isAutocorrectSuppressed(clean, top)) {
+            return null
+        }
 
         // Se a palavra digitada for uma forma sem acento da palavra top, corrige com certeza
         val normClean = TrieDictionary.normalizeFast(clean)
@@ -604,8 +730,7 @@ class PredictionEngine(
         // Se a palavra digitada NÃO existe no dicionário e temos uma correção de proximidade plausível
         val exactWord = trie.findExactWord(clean)
         if (exactWord == null && !top.equals(clean, ignoreCase = true)) {
-            // Requer diferença de comprimento <= 1 para evitar sequestro de prefixos curtos ("dig" -> "digitando")
-            if (kotlin.math.abs(top.length - clean.length) <= 1 && clean.length >= 3) {
+            if ((kotlin.math.abs(top.length - clean.length) <= 1 || top.contains(' ')) && clean.length >= 3) {
                 return top
             }
         }
@@ -645,15 +770,12 @@ class PredictionEngine(
             if (token.isNotEmpty() && token.first().isLetter()) {
                 val lowerToken = token.lowercase()
 
-                // 1. Abreviação (vc -> você, tbm -> também, etc.)
                 var corrected = abbreviationsMap[lowerToken]
 
-                // 2. Restauração de Acentuação
                 if (corrected == null) {
                     corrected = accentRestorationMap[lowerToken]
                 }
 
-                // 3. Verificação no dicionário / predição se houver correspondência direta
                 if (corrected == null) {
                     val predictions = getPredictions(lowerToken)
                     val top = predictions.firstOrNull()

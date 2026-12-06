@@ -1,5 +1,7 @@
 package com.example.engine
 
+import java.util.PriorityQueue
+
 class TrieDictionary {
 
     data class WordEntry(val word: String, var frequency: Int)
@@ -7,6 +9,7 @@ class TrieDictionary {
     class TrieNode {
         val children: Array<TrieNode?> = arrayOfNulls(26)
         var words: MutableList<WordEntry>? = null
+        var maxSubtreeFreq: Int = 0
     }
 
     val root = TrieNode()
@@ -55,9 +58,16 @@ class TrieDictionary {
     }
 
     fun insert(word: String, frequency: Int = 1) = synchronized(this) {
+        insertInternal(word, frequency)
+    }
+
+    private fun insertInternal(word: String, frequency: Int) {
         val clean = word.trim()
-        if (clean.isEmpty()) return@synchronized
+        if (clean.isEmpty()) return
         var current = root
+        if (frequency > current.maxSubtreeFreq) {
+            current.maxSubtreeFreq = frequency
+        }
         for (i in 0 until clean.length) {
             val c = normalizeChar(clean[i])
             if (c !in 'a'..'z') continue
@@ -68,6 +78,9 @@ class TrieDictionary {
                 current.children[index] = next
             }
             current = next
+            if (frequency > current.maxSubtreeFreq) {
+                current.maxSubtreeFreq = frequency
+            }
         }
 
         val list = current.words ?: mutableListOf<WordEntry>().also { current.words = it }
@@ -83,30 +96,7 @@ class TrieDictionary {
 
     fun insertBatch(entries: Iterable<Pair<String, Int>>) = synchronized(this) {
         for ((word, freq) in entries) {
-            val clean = word.trim()
-            if (clean.isEmpty()) continue
-            var current = root
-            for (i in 0 until clean.length) {
-                val c = normalizeChar(clean[i])
-                if (c !in 'a'..'z') continue
-                val index = c - 'a'
-                var next = current.children[index]
-                if (next == null) {
-                    next = TrieNode()
-                    current.children[index] = next
-                }
-                current = next
-            }
-
-            val list = current.words ?: mutableListOf<WordEntry>().also { current.words = it }
-            val existing = list.find { it.word.equals(clean, ignoreCase = true) }
-            if (existing != null) {
-                if (freq > existing.frequency) {
-                    existing.frequency = freq
-                }
-            } else {
-                list.add(WordEntry(clean.lowercase(), freq))
-            }
+            insertInternal(word, freq)
         }
     }
 
@@ -125,7 +115,7 @@ class TrieDictionary {
         }
 
         val candidates = mutableListOf<WordEntry>()
-        collectWords(current, candidates, maxCollect = 45)
+        collectWordsBestFirst(current, candidates, maxCollect = maxOf(64, maxCount * 12))
 
         val cleanLower = cleanPrefix.lowercase()
         val exactLen = normalizedPrefix.length
@@ -192,6 +182,31 @@ class TrieDictionary {
         return@synchronized words.maxByOrNull { it.frequency }
     }
 
+    fun findSplitWordCandidate(word: String): String? = synchronized(this) {
+        val clean = word.trim()
+        if (clean.length !in 4..28 || clean.contains(' ')) return@synchronized null
+        val norm = normalizeFast(clean)
+        if (norm.length !in 4..28) return@synchronized null
+        if (findExactWord(clean) != null) return@synchronized null
+
+        var bestPair: String? = null
+        var bestScore = -1f
+        for (split in 2..(norm.length - 2)) {
+            val leftRaw = norm.substring(0, split)
+            val rightRaw = norm.substring(split)
+            val leftEntry = findExactWord(leftRaw) ?: continue
+            val rightEntry = findExactWord(rightRaw) ?: continue
+            if (leftEntry.frequency >= 120 && rightEntry.frequency >= 120) {
+                val score = (leftEntry.frequency + rightEntry.frequency).toFloat()
+                if (score > bestScore) {
+                    bestScore = score
+                    bestPair = "${leftEntry.word} ${rightEntry.word}"
+                }
+            }
+        }
+        return@synchronized bestPair?.let { matchCasing(clean, it) }
+    }
+
     fun findFuzzySuggestions(word: String, maxCount: Int = 3): List<String> = synchronized(this) {
         if (Thread.currentThread().isInterrupted) return@synchronized emptyList()
         val clean = word.trim()
@@ -207,7 +222,7 @@ class TrieDictionary {
 
         val scoredCandidates = mutableMapOf<String, Float>()
 
-        // 1. Guided QWERTY proximity search in Trie (handles multiple neighbor typos, e.g. "dkgitsndk" -> "digitando")
+        // 1. Guided QWERTY proximity search in Trie
         searchTrieProximity(root, norm, 0, 0, maxErrors, scoredCandidates)
 
         // 2. Transposition of adjacent characters (e.g. "tduo" -> "tudo")
@@ -247,7 +262,7 @@ class TrieDictionary {
             }
         }
 
-        // 4. Omission of 1 accidentally dropped character (e.g. "obrigdo" -> "obrigado", "flando" -> "falando")
+        // 4. Omission of 1 accidentally dropped character (e.g. "obrigdo" -> "obrigado")
         if (chars.size in 3..22) {
             val buf = CharArray(chars.size + 1)
             for (i in 0..chars.size) {
@@ -271,15 +286,24 @@ class TrieDictionary {
             }
         }
 
-        if (scoredCandidates.isEmpty()) return@synchronized emptyList()
-
-        return@synchronized scoredCandidates.entries
+        val ordered = scoredCandidates.entries
             .sortedWith(
                 compareByDescending<Map.Entry<String, Float>> { it.value }
                     .thenBy { it.key.length }
             )
             .take(maxCount)
             .map { matchCasing(clean, it.key) }
+            .toMutableList()
+
+        // 5. Missing space split fallback (e.g. "bomdia" -> "bom dia")
+        if (ordered.size < maxCount) {
+            val split = findSplitWordCandidate(clean)
+            if (split != null && !ordered.any { it.equals(split, ignoreCase = true) }) {
+                ordered.add(split)
+            }
+        }
+
+        return@synchronized ordered.take(maxCount)
     }
 
     private fun searchTrieProximity(
@@ -309,7 +333,7 @@ class TrieDictionary {
                 }
             } else if (word.length >= 4) {
                 val subCandidates = mutableListOf<WordEntry>()
-                collectWords(node, subCandidates, maxCollect = 5)
+                collectWordsBestFirst(node, subCandidates, maxCollect = 6)
                 for (entry in subCandidates) {
                     val score = entry.frequency * errorFactor * 0.8f
                     val currentBest = results[entry.word] ?: 0f
@@ -342,18 +366,37 @@ class TrieDictionary {
         }
     }
 
-    private fun collectWords(startNode: TrieNode, result: MutableList<WordEntry>, maxCollect: Int) {
-        val queue = java.util.ArrayDeque<TrieNode>()
-        queue.add(startNode)
-        while (!queue.isEmpty() && result.size < maxCollect) {
-            val node = queue.removeFirst()
-            node.words?.let {
-                result.addAll(it)
+    private data class BestFirstBranch(
+        val node: TrieNode,
+        val depth: Int,
+        val potential: Float
+    )
+
+    private fun collectWordsBestFirst(startNode: TrieNode, result: MutableList<WordEntry>, maxCollect: Int) {
+        val pq = PriorityQueue<BestFirstBranch>(32, compareByDescending { it.potential })
+        pq.add(BestFirstBranch(startNode, 0, startNode.maxSubtreeFreq.toFloat()))
+
+        var visited = 0
+        val maxVisit = maxCollect * 8
+
+        while (pq.isNotEmpty() && result.size < maxCollect && visited < maxVisit) {
+            val branch = pq.poll() ?: break
+            visited++
+            val node = branch.node
+
+            node.words?.let { list ->
+                for (entry in list) {
+                    result.add(entry)
+                }
             }
             if (result.size >= maxCollect) break
+
+            val nextDepth = branch.depth + 1
             for (child in node.children) {
-                if (child != null) {
-                    queue.add(child)
+                if (child != null && child.maxSubtreeFreq > 0) {
+                    // Slight preference for compact words among equal-frequency branches
+                    val potential = child.maxSubtreeFreq.toFloat() - nextDepth * 2.5f
+                    pq.add(BestFirstBranch(child, nextDepth, potential))
                 }
             }
         }
