@@ -352,17 +352,84 @@ object ParticipativeAiEngine {
     )
 
     private val CANDIDATE_GEMINI_MODELS = listOf(
-        "gemini-1.5-flash",
-        "gemini-2.0-flash",
-        "gemini-1.5-flash-latest",
-        "gemini-1.5-pro"
+        "gemini-3.5-flash-lite",
+        "gemini-3.8-flash",
+        "gemini-3.6-flash",
+        "gemini-4-hydrogen",
+        "gemini-4-carbon",
+        "gemini-3-flash-preview",
+        "gemini-flash-lite-latest",
+        "gemini-flash-latest",
+        "gemini-2.5-flash-lite",
+        "gemini-2.5-flash"
+    )
+
+    private val EXCLUDED_GEMINI_MODEL_KEYWORDS = listOf(
+        "tts", "image", "audio", "embedding", "robotics",
+        "computer-use", "live", "veo", "imagen", "aqa", "lyria"
     )
 
     @Volatile
     private var resolvedGroqModel: String? = null
 
+    @Volatile
+    private var resolvedGeminiModel: String? = null
+
     fun resetModelCache() {
         resolvedGroqModel = null
+        resolvedGeminiModel = null
+    }
+
+    private suspend fun resolveGeminiCandidates(apiKey: String): List<String> {
+        val candidates = mutableListOf<String>()
+        resolvedGeminiModel?.let { candidates.add(it) }
+
+        try {
+            val response = RetrofitClient.service.listModels(apiKey = apiKey)
+            val available = response.models
+                ?.filter { info ->
+                    val methods = info.supportedGenerationMethods
+                    (methods == null || "generateContent" in methods)
+                }
+                ?.map { it.name.removePrefix("models/").trim() }
+                ?.filter { id ->
+                    id.startsWith("gemini", ignoreCase = true) &&
+                        EXCLUDED_GEMINI_MODEL_KEYWORDS.none { kw -> id.contains(kw, ignoreCase = true) }
+                }
+                ?: emptyList()
+
+            if (available.isNotEmpty()) {
+                for (preferred in CANDIDATE_GEMINI_MODELS) {
+                    if (preferred in available && preferred !in candidates) {
+                        candidates.add(preferred)
+                    }
+                }
+                for (id in available) {
+                    if ((id.contains("flash", ignoreCase = true) ||
+                            id.contains("lite", ignoreCase = true) ||
+                            id.contains("gemini-4", ignoreCase = true) ||
+                            id.contains("gemini-3", ignoreCase = true)) &&
+                        id !in candidates
+                    ) {
+                        candidates.add(id)
+                    }
+                }
+                for (id in available) {
+                    if (id !in candidates) {
+                        candidates.add(id)
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("TesseraAI", "Falha ao consultar /v1beta/models no Gemini: ${e.message}")
+        }
+
+        for (fallback in CANDIDATE_GEMINI_MODELS) {
+            if (fallback !in candidates) {
+                candidates.add(fallback)
+            }
+        }
+        return candidates
     }
 
     private suspend fun resolveGroqModel(apiKey: String): String {
@@ -448,8 +515,9 @@ object ParticipativeAiEngine {
             systemInstruction = Content(parts = listOf(Part(text = systemPrompt)))
         )
 
+        val candidateModels = resolveGeminiCandidates(apiKey)
         var lastEx: Exception? = null
-        for (model in CANDIDATE_GEMINI_MODELS) {
+        for (model in candidateModels) {
             try {
                 val response = RetrofitClient.service.generateContent(
                     model = model,
@@ -457,10 +525,12 @@ object ParticipativeAiEngine {
                     request = request
                 )
                 val text = response.candidates?.firstOrNull()?.content?.parts?.firstOrNull()?.text?.trim() ?: ""
+                resolvedGeminiModel = model
                 return Pair(text, model)
             } catch (httpEx: retrofit2.HttpException) {
                 lastEx = httpEx
                 if (httpEx.code() == 404) {
+                    android.util.Log.w("TesseraAI", "Modelo Gemini '$model' retornou 404. Tentando alternativo...")
                     continue
                 } else {
                     throw httpEx

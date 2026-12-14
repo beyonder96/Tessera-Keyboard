@@ -5,6 +5,7 @@ import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
 import retrofit2.http.Body
+import retrofit2.http.GET
 import retrofit2.http.POST
 import retrofit2.http.Path
 import retrofit2.http.Query
@@ -35,7 +36,24 @@ data class Candidate(
     val content: Content
 )
 
+@JsonClass(generateAdapter = true)
+data class GeminiModelsResponse(
+    val models: List<GeminiModelInfo>? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class GeminiModelInfo(
+    val name: String,
+    val supportedGenerationMethods: List<String>? = null
+)
+
 interface GeminiApiService {
+    @GET("v1beta/models")
+    suspend fun listModels(
+        @Query("key") apiKey: String,
+        @Query("pageSize") pageSize: Int = 100
+    ): GeminiModelsResponse
+
     @POST("v1beta/models/{model}:generateContent")
     suspend fun generateContent(
         @Path("model") model: String,
