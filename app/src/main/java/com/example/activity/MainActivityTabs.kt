@@ -143,6 +143,7 @@ fun TabHomeContent(
     onSelectKeyboardClick: () -> Unit,
     numberRow: Boolean = false,
     abnt2Layout: Boolean = false,
+    showPeriodKey: Boolean = true,
     updateInfo: AppUpdateInfo? = null,
     onUpdatePillClick: () -> Unit = {}
 ) {
@@ -181,6 +182,7 @@ fun TabHomeContent(
                 keyHints = keyHints,
                 numberRow = numberRow,
                 abnt2Layout = abnt2Layout,
+                showPeriodKey = showPeriodKey,
                 scale = keyboardScale.coerceIn(0.85f, 1.25f),
                 modifier = Modifier.fillMaxWidth()
             )
@@ -247,6 +249,8 @@ fun TabTypingContent(
     onGhostTypingChange: (Boolean) -> Unit = {},
     enterNewline: Boolean = false,
     onEnterNewlineChange: (Boolean) -> Unit = {},
+    showPeriodKey: Boolean = true,
+    onShowPeriodKeyChange: (Boolean) -> Unit = {},
     adaptiveAiEvolution: Boolean = true,
     onAdaptiveAiEvolutionChange: (Boolean) -> Unit = {},
     aiParticipative: Boolean = true,
@@ -620,6 +624,15 @@ fun TabTypingContent(
                 TesseraItemDivider(withIconOffset = true)
 
                 TesseraSwitchRow(
+                    icon = Icons.Outlined.HorizontalRule,
+                    title = "Tecla de Ponto (.) ao Lado do Espaço",
+                    subtitle = "Desative para estender ainda mais a barra de espaço (mantém '.' em links e e-mails)",
+                    checked = showPeriodKey,
+                    onCheckedChange = onShowPeriodKeyChange
+                )
+                TesseraItemDivider(withIconOffset = true)
+
+                TesseraSwitchRow(
                     icon = Icons.Outlined.Title,
                     title = "Primeira Letra Maiúscula",
                     subtitle = "Capitalização automática no início de frases",
@@ -855,7 +868,8 @@ fun TabAppearanceContent(
     onPopupStyleChange: (String) -> Unit,
     numberRow: Boolean = false,
     keyHints: Boolean = true,
-    abnt2Layout: Boolean = false
+    abnt2Layout: Boolean = false,
+    showPeriodKey: Boolean = true
 ) {
     val themeSwatches = remember {
         listOf(
@@ -889,6 +903,7 @@ fun TabAppearanceContent(
             keyHints = keyHints,
             numberRow = numberRow,
             abnt2Layout = abnt2Layout,
+            showPeriodKey = showPeriodKey,
             scale = keyboardScale.coerceIn(0.85f, 1.25f),
             modifier = Modifier.fillMaxWidth()
         )

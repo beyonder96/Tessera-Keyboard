@@ -242,4 +242,84 @@ class SwipeAndAdaptiveEngineTest {
         )
         assertFalse(biblePrompt.contains("Mantenha as respostas concisas."))
     }
+
+    @Test
+    fun testSpacebarDoesNotTriggerAccidentalPeriodOnRightThumbZone() {
+        val totalWidth = 1080f
+        val density = 3.0f
+        val marginX = 2.6f * density
+        val marginY = 3.2f * density
+        val rTop = 450f
+        val rBottom = 600f
+        val midY = 525f
+
+        val modeW = totalWidth * 0.130f
+        val commaW = totalWidth * 0.085f
+        val enterW = totalWidth * 0.145f
+        val periodW = totalWidth * 0.085f
+        val spaceW = totalWidth - (modeW + commaW + enterW + periodW) // 55.5% -> 599.4px
+        val extraGap = 1.8f * density
+
+        val modeLeft = 0f
+        val commaLeft = modeW
+        val spaceLeft = commaLeft + commaW
+        val periodLeft = spaceLeft + spaceW
+        val enterLeft = periodLeft + periodW
+
+        val row4Candidates = listOf(
+            com.example.engine.SpatialHitboxResolver.HitboxCandidate(
+                modeLeft, rTop, commaLeft, rBottom,
+                modeLeft + marginX, rTop + marginY, commaLeft - marginX, rBottom - marginY
+            ),
+            com.example.engine.SpatialHitboxResolver.HitboxCandidate(
+                commaLeft, rTop, spaceLeft, rBottom,
+                commaLeft + marginX, rTop + marginY, spaceLeft - marginX, rBottom - marginY,
+                charValue = ","
+            ),
+            com.example.engine.SpatialHitboxResolver.HitboxCandidate(
+                spaceLeft, rTop, periodLeft + extraGap, rBottom,
+                spaceLeft + marginX, rTop + marginY, periodLeft - marginX, rBottom - marginY,
+                isSpace = true
+            ),
+            com.example.engine.SpatialHitboxResolver.HitboxCandidate(
+                periodLeft + extraGap, rTop, enterLeft, rBottom,
+                periodLeft + marginX + extraGap, rTop + marginY, enterLeft - marginX, rBottom - marginY,
+                charValue = "."
+            ),
+            com.example.engine.SpatialHitboxResolver.HitboxCandidate(
+                enterLeft, rTop, totalWidth, rBottom,
+                enterLeft + marginX, rTop + marginY, totalWidth - marginX, rBottom - marginY
+            )
+        )
+
+        // 1. Every point across the right third of the Spacebar (under N and M) MUST resolve to Space (idx 2)
+        for (tapX in listOf(680f, 720f, 760f, 800f, 822f)) {
+            val resolvedIdle = com.example.engine.SpatialHitboxResolver.resolveCandidateIndex(
+                x = tapX, y = midY, candidates = row4Candidates, protectSpaceFromPunctuation = false
+            )
+            assertEquals("Expected Space at x=$tapX (idle)", 2, resolvedIdle)
+        }
+
+        // 2. Seam and left rim between Space and '.' while composing a word MUST resolve to Space (idx 2)
+        for (tapX in listOf(826f, 836f, 848f)) {
+            val resolvedMidWord = com.example.engine.SpatialHitboxResolver.resolveCandidateIndex(
+                x = tapX, y = midY, candidates = row4Candidates, protectSpaceFromPunctuation = true
+            )
+            assertEquals("Expected Space protection at x=$tapX (mid-word)", 2, resolvedMidWord)
+        }
+
+        // 3. Deliberate tap on the body/center of '.' (around x=880f) STILL resolves to '.' (idx 3)
+        val deliberatePeriod = com.example.engine.SpatialHitboxResolver.resolveCandidateIndex(
+            x = 882f, y = midY, candidates = row4Candidates, protectSpaceFromPunctuation = true
+        )
+        assertEquals(3, deliberatePeriod)
+
+        // 4. Standard equal-width letter keys keep exact Voronoi + lexical bitmask biasing
+        val letterPair = listOf(
+            com.example.engine.SpatialHitboxResolver.HitboxCandidate(0f, 0f, 100f, 100f, 0f, 0f, 100f, 100f, charValue = "a"),
+            com.example.engine.SpatialHitboxResolver.HitboxCandidate(100f, 0f, 200f, 100f, 100f, 0f, 200f, 100f, charValue = "b")
+        )
+        assertEquals(1, com.example.engine.SpatialHitboxResolver.resolveCandidateIndex(104f, 50f, letterPair, validNextCharsMask = 0, isAdaptiveEnabled = true))
+        assertEquals(0, com.example.engine.SpatialHitboxResolver.resolveCandidateIndex(104f, 50f, letterPair, validNextCharsMask = 1, isAdaptiveEnabled = true))
+    }
 }

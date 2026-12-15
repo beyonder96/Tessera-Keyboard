@@ -220,6 +220,7 @@ class StitchKeyboardService : InputMethodService() {
     private var prefGhostTyping = false
     private var prefEnterNewline = false
     private var prefAdaptiveAiEvolution = true
+    private var prefShowPeriodKey = true
 
     private val swipeDeletedAccumulator = StringBuilder()
     private var lastSwipeDeletedText: String? = null
@@ -402,6 +403,7 @@ class StitchKeyboardService : InputMethodService() {
         prefGhostTyping = sp.getBoolean("PREF_GHOST_TYPING", false)
         prefEnterNewline = sp.getBoolean("PREF_ENTER_NEWLINE", false)
         prefAdaptiveAiEvolution = sp.getBoolean("PREF_ADAPTIVE_AI_EVOLUTION", true)
+        prefShowPeriodKey = sp.getBoolean("PREF_SHOW_PERIOD_KEY", true)
         prefAiParticipative = sp.getBoolean("PREF_AI_PARTICIPATIVE", true)
         prefAiProvider = sp.getString("PREF_AI_PROVIDER", "groq") ?: "groq"
         prefGroqApiKey = sp.getString("PREF_GROQ_API_KEY", "") ?: ""
@@ -435,6 +437,7 @@ class StitchKeyboardService : InputMethodService() {
             isFlickAccentsEnabled = prefFlickAccents
             isSwipeDownHideEnabled = prefSwipeDownHide
             showKeyPopup = prefKeyPopup
+            showPeriodKey = prefShowPeriodKey
             preferEnterNewline = isEnterNewlineEffective(currentInputEditorInfo)
         }
     }
@@ -2857,6 +2860,7 @@ class StitchKeyboardService : InputMethodService() {
         plane.isFlickAccentsEnabled = prefFlickAccents
         plane.isSwipeDownHideEnabled = prefSwipeDownHide
         plane.showKeyPopup = prefKeyPopup
+        plane.showPeriodKey = prefShowPeriodKey
         plane.preferEnterNewline = isEnterNewlineEffective(currentInputEditorInfo)
         plane.hasActiveGhostText = ghostTextManager.hasActiveGhost()
 
@@ -3021,11 +3025,12 @@ class StitchKeyboardService : InputMethodService() {
 
     private fun updateTrieNextMask() {
         val plane = tesseraKeyPlane ?: return
+        val prefix = composingBuffer.toString()
+        plane.isComposingWord = !isSymbolMode && prefix.isNotEmpty()
         if (!plane.isAdaptiveHitboxesEnabled || isSymbolMode) {
             plane.validNextCharsMask = 0
             return
         }
-        val prefix = composingBuffer.toString()
         plane.validNextCharsMask = predictionEngine.getValidNextCharsMask(prefix)
     }
 
@@ -3273,6 +3278,7 @@ class StitchKeyboardService : InputMethodService() {
                             syncPlaneShiftState()
                         }
                         composingBuffer.setLength(0)
+                        updateTrieNextMask()
                         justCommittedSpace = true
                         justCommittedGlide = true
                         lastGlideCommittedLength = best.length + 1

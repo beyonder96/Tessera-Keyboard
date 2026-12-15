@@ -41,6 +41,7 @@ fun KeyboardLivePreview(
     scale: Float = 1.0f,
     numberRow: Boolean = false,
     abnt2Layout: Boolean = false,
+    showPeriodKey: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     // Paleta fiel aos temas XML (themes.xml) e DynamicThemeResolver
@@ -429,7 +430,7 @@ fun KeyboardLivePreview(
                     )
                 }
 
-                // Row 4: 123 , [ Tessera ] . ↵
+                // Row 4: 123 , [ Tessera ] [.] ↵
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -439,7 +440,7 @@ fun KeyboardLivePreview(
                 ) {
                     MiniPill(
                         label = "123",
-                        weight = 1.4f,
+                        weight = 1.3f,
                         cornerRadius = keyCornerRadius,
                         bg = effectiveActionKeyBg,
                         textColor = animatedText,
@@ -448,7 +449,7 @@ fun KeyboardLivePreview(
                     )
                     MiniPill(
                         label = ",",
-                        weight = 0.95f,
+                        weight = 0.85f,
                         cornerRadius = keyCornerRadius,
                         bg = effectiveKeyBg,
                         textColor = animatedText,
@@ -457,7 +458,7 @@ fun KeyboardLivePreview(
                     )
                     MiniPill(
                         label = "Tessera",
-                        weight = 4.8f,
+                        weight = if (showPeriodKey) 5.55f else 6.4f,
                         cornerRadius = keyCornerRadius,
                         bg = if (isBorderless) animatedActionKeyBg.copy(alpha = 0.35f) else effectiveKeyBg,
                         textColor = animatedText,
@@ -465,18 +466,20 @@ fun KeyboardLivePreview(
                         isBorderless = isBorderless,
                         isLight = themeName == "Light"
                     )
-                    MiniPill(
-                        label = ".",
-                        weight = 0.95f,
-                        cornerRadius = keyCornerRadius,
-                        bg = effectiveKeyBg,
-                        textColor = animatedText,
-                        isBorderless = isBorderless,
-                        isLight = themeName == "Light"
-                    )
+                    if (showPeriodKey) {
+                        MiniPill(
+                            label = ".",
+                            weight = 0.85f,
+                            cornerRadius = keyCornerRadius,
+                            bg = effectiveKeyBg,
+                            textColor = animatedText,
+                            isBorderless = isBorderless,
+                            isLight = themeName == "Light"
+                        )
+                    }
                     MiniPill(
                         label = "↵",
-                        weight = 1.5f,
+                        weight = 1.45f,
                         cornerRadius = keyCornerRadius,
                         bg = animatedGlow.copy(alpha = if (themeName == "Light") 0.85f else 0.28f),
                         textColor = if (themeName == "Light") Color.White else animatedGlow,

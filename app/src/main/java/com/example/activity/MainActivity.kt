@@ -247,6 +247,7 @@ fun TesseraDashboardContainer(
     var undoDelete by remember { mutableStateOf(try { prefs.getBoolean("PREF_UNDO_DELETE", true) } catch (_: Exception) { true }) }
     var ghostTyping by remember { mutableStateOf(try { prefs.getBoolean("PREF_GHOST_TYPING", false) } catch (_: Exception) { false }) }
     var enterNewline by remember { mutableStateOf(try { prefs.getBoolean("PREF_ENTER_NEWLINE", false) } catch (_: Exception) { false }) }
+    var showPeriodKey by remember { mutableStateOf(try { prefs.getBoolean("PREF_SHOW_PERIOD_KEY", true) } catch (_: Exception) { true }) }
     var adaptiveAiEvolution by remember { mutableStateOf(try { prefs.getBoolean("PREF_ADAPTIVE_AI_EVOLUTION", true) } catch (_: Exception) { true }) }
     var adaptiveStatsSummary by remember {
         mutableStateOf(
@@ -425,6 +426,11 @@ fun TesseraDashboardContainer(
                 onEnterNewlineChange = {
                     enterNewline = it
                     prefs.edit().putBoolean("PREF_ENTER_NEWLINE", it).apply()
+                },
+                showPeriodKey = showPeriodKey,
+                onShowPeriodKeyChange = {
+                    showPeriodKey = it
+                    prefs.edit().putBoolean("PREF_SHOW_PERIOD_KEY", it).apply()
                 },
                 adaptiveAiEvolution = adaptiveAiEvolution,
                 onAdaptiveAiEvolutionChange = {
@@ -612,6 +618,8 @@ fun TesseraDashboardContent(
     onGhostTypingChange: (Boolean) -> Unit = {},
     enterNewline: Boolean = false,
     onEnterNewlineChange: (Boolean) -> Unit = {},
+    showPeriodKey: Boolean = true,
+    onShowPeriodKeyChange: (Boolean) -> Unit = {},
     adaptiveAiEvolution: Boolean = true,
     onAdaptiveAiEvolutionChange: (Boolean) -> Unit = {},
     aiParticipative: Boolean = true,
@@ -692,6 +700,7 @@ fun TesseraDashboardContent(
                     keyHints = keyHints,
                     numberRow = numberRow,
                     abnt2Layout = abnt2Layout,
+                    showPeriodKey = showPeriodKey,
                     keyboardScale = keyboardScale,
                     isEnabled = isEnabled,
                     isSelected = isSelected,
@@ -746,6 +755,8 @@ fun TesseraDashboardContent(
                     onGhostTypingChange = onGhostTypingChange,
                     enterNewline = enterNewline,
                     onEnterNewlineChange = onEnterNewlineChange,
+                    showPeriodKey = showPeriodKey,
+                    onShowPeriodKeyChange = onShowPeriodKeyChange,
                     adaptiveAiEvolution = adaptiveAiEvolution,
                     onAdaptiveAiEvolutionChange = onAdaptiveAiEvolutionChange,
                     aiParticipative = aiParticipative,
@@ -772,7 +783,8 @@ fun TesseraDashboardContent(
                     onPopupStyleChange = onPopupStyleChange,
                     numberRow = numberRow,
                     keyHints = keyHints,
-                    abnt2Layout = abnt2Layout
+                    abnt2Layout = abnt2Layout,
+                    showPeriodKey = showPeriodKey
                 )
                 else -> TabDictionaryContent(
                     snippets = snippets,

@@ -151,6 +151,16 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
     var isAdaptiveHitboxesEnabled = true
     var showKeyPopup = true
     var validNextCharsMask = 0
+    var isComposingWord = false
+
+    var showPeriodKey: Boolean = true
+        set(value) {
+            if (field != value) {
+                field = value
+                rebuildLayout()
+                invalidate()
+            }
+        }
 
     var preferEnterNewline: Boolean = false
         set(value) {
@@ -581,16 +591,25 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
         rowKeys.add(r3)
         currentRowIdx++
 
-        // 5. Row 4: Mode(123/ABC), Comma, Space, Period, Enter
+        // 5. Row 4: Mode(123/ABC), Comma, Space, [Period], Enter — Gboard-aligned proportions
         val r4 = mutableListOf<KeyCell>()
         rTop = currentRowIdx * rowHeight
         rBottom = availableHeight
 
-        val modeWidth = totalWidth * 0.145f
-        val commaWidth = totalWidth * 0.10f
-        val enterWidth = totalWidth * 0.155f
-        val periodWidth = totalWidth * 0.10f
+        val isPlainAlphaText = (layoutMode == KeyboardLayoutMode.ALPHA && commaOverrideChar == null)
+        val includePeriodKey = !isPlainAlphaText || showPeriodKey
+
+        val modeWidth = if (isPlainAlphaText) totalWidth * 0.130f else totalWidth * 0.135f
+        val commaWidth = if (isPlainAlphaText) totalWidth * 0.085f else totalWidth * 0.095f
+        val enterWidth = totalWidth * 0.145f // aligns vertically with Row 3 Backspace (14.5%)
+        val periodWidth = when {
+            !includePeriodKey -> 0f
+            isPlainAlphaText -> totalWidth * 0.085f
+            else -> totalWidth * 0.095f
+        }
         val spaceWidth = totalWidth - (modeWidth + commaWidth + enterWidth + periodWidth)
+        // Extra protective breathing room on the left of '.' assigned logically to Space
+        val periodExtraGap = if (isPlainAlphaText && includePeriodKey) 1.8f * density else 0f
 
         var xAcc = 0f
         val modeLogical = RectF(xAcc, rTop, xAcc + modeWidth, rBottom)
@@ -623,11 +642,11 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
         allKeys.add(commaCell)
         xAcc += commaWidth
 
-        val spaceLogical = RectF(xAcc, rTop, xAcc + spaceWidth, rBottom)
+        val spaceLogical = RectF(xAcc, rTop, xAcc + spaceWidth + periodExtraGap, rBottom)
         val spaceVisual = RectF(xAcc + keyMarginX, rTop + keyMarginY, xAcc + spaceWidth - keyMarginX, rBottom - keyMarginY)
         val spaceCell = KeyCell(
             action = KeyAction.Space,
-            primaryLabel = spaceLabel,
+            primaryLabel = if (hasActiveGhostText) "$spaceLabel  →" else spaceLabel,
             logicalRect = spaceLogical,
             visualRect = spaceVisual,
             isActionKey = false
@@ -637,20 +656,27 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
         spaceKeyCell = spaceCell
         xAcc += spaceWidth
 
-        val periodLogical = RectF(xAcc, rTop, xAcc + periodWidth, rBottom)
-        val periodVisual = RectF(xAcc + keyMarginX, rTop + keyMarginY, xAcc + periodWidth - keyMarginX, rBottom - keyMarginY)
-        val periodChar = "."
-        val periodCell = KeyCell(
-            action = KeyAction.CharKey(periodChar),
-            primaryLabel = periodChar,
-            accents = listOf(".com", ".br", ".org", ".net", ".io", "/"),
-            logicalRect = periodLogical,
-            visualRect = periodVisual,
-            isActionKey = false
-        )
-        r4.add(periodCell)
-        allKeys.add(periodCell)
-        xAcc += periodWidth
+        if (includePeriodKey) {
+            val periodLogical = RectF(xAcc + periodExtraGap, rTop, xAcc + periodWidth, rBottom)
+            val periodVisual = RectF(
+                xAcc + keyMarginX + periodExtraGap,
+                rTop + keyMarginY,
+                xAcc + periodWidth - keyMarginX,
+                rBottom - keyMarginY
+            )
+            val periodChar = "."
+            val periodCell = KeyCell(
+                action = KeyAction.CharKey(periodChar),
+                primaryLabel = periodChar,
+                accents = listOf(".com", ".br", ".org", ".net", ".io", "/"),
+                logicalRect = periodLogical,
+                visualRect = periodVisual,
+                isActionKey = false
+            )
+            r4.add(periodCell)
+            allKeys.add(periodCell)
+            xAcc += periodWidth
+        }
 
         val enterLogical = RectF(xAcc, rTop, totalWidth, rBottom)
         val enterVisual = RectF(xAcc + keyMarginX, rTop + keyMarginY, totalWidth - keyMarginX, rBottom - keyMarginY)
@@ -762,8 +788,14 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
             }
         }
 
+        val protectSpace = (layoutMode == KeyboardLayoutMode.ALPHA && commaOverrideChar == null && isComposingWord)
         val key = SpatialHitboxResolver.resolveKey(
-            x, y, allKeys, validNextCharsMask, isAdaptiveHitboxesEnabled
+            x = x,
+            y = y,
+            keys = allKeys,
+            validNextCharsMask = validNextCharsMask,
+            isAdaptiveEnabled = isAdaptiveHitboxesEnabled,
+            protectSpaceFromPunctuation = protectSpace
         ) ?: return
 
         key.isPressed = true

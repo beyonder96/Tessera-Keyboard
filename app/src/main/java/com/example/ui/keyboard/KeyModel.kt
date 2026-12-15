@@ -30,10 +30,10 @@ data class KeyCell(
     var pressProgress: Float = 0f,
     val isSpecialCommaKey: Boolean = false
 ) {
-    val centerX: Float get() = logicalRect.centerX()
-    val centerY: Float get() = logicalRect.centerY()
-    val width: Float get() = logicalRect.width()
-    val height: Float get() = logicalRect.height()
+    val centerX: Float get() = (logicalRect.left + logicalRect.right) * 0.5f
+    val centerY: Float get() = (logicalRect.top + logicalRect.bottom) * 0.5f
+    val width: Float get() = logicalRect.right - logicalRect.left
+    val height: Float get() = logicalRect.bottom - logicalRect.top
 }
 
 data class KeyboardPalette(
