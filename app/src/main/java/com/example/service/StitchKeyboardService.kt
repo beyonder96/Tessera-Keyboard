@@ -4351,12 +4351,7 @@ class StitchKeyboardService : InputMethodService() {
 
         val editorInfo = currentInputEditorInfo
         if (isEnterNewlineEffective(editorInfo)) {
-            localEditCount++
-            ic.commitText("\n", 1)
-            justCommittedSpace = false
-            if (shouldAutoCapitalize(editorInfo)) {
-                setShiftState(true)
-            }
+            commitNewline(ic, editorInfo)
             return
         }
 
@@ -4380,7 +4375,21 @@ class StitchKeyboardService : InputMethodService() {
         secondLastCommittedWord = null
         composingBuffer.setLength(0)
         clearPredictionsUi()
-        performEditorEnterAction(ic, currentInputEditorInfo)
+        val editorInfo = currentInputEditorInfo
+        if (isEnterNewlineEffective(editorInfo)) {
+            performEditorEnterAction(ic, editorInfo)
+        } else {
+            commitNewline(ic, editorInfo)
+        }
+    }
+
+    private fun commitNewline(ic: InputConnection, editorInfo: EditorInfo?) {
+        localEditCount++
+        ic.commitText("\n", 1)
+        justCommittedSpace = false
+        if (shouldAutoCapitalize(editorInfo)) {
+            setShiftState(true)
+        }
     }
 
     private fun performEditorEnterAction(ic: InputConnection, editorInfo: EditorInfo?) {

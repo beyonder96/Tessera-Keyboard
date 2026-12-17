@@ -837,7 +837,7 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
             }
             session.repeatRunnable = repeat
             mainHandler.postDelayed(repeat, 350L)
-        } else if (key.action is KeyAction.Enter && (preferEnterNewline || enterActionType != EditorInfo.IME_ACTION_NONE)) {
+        } else if (key.action is KeyAction.Enter) {
             val longPress = Runnable {
                 if (session.currentKey == key && !session.isGlide && !session.isDismissed) {
                     session.isLongPressActive = true

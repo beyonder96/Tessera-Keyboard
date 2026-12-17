@@ -599,7 +599,7 @@ fun TabTypingContent(
                 TesseraSwitchRow(
                     icon = Icons.Outlined.KeyboardReturn,
                     title = "Botão Enter Pula Linha",
-                    subtitle = "Tocar no Enter insere quebra de linha; segure para Enviar/Pesquisar",
+                    subtitle = "Padrão: toque envia e segurar pula linha. Ativado: toque pula linha e segurar envia",
                     checked = enterNewline,
                     onCheckedChange = onEnterNewlineChange
                 )
