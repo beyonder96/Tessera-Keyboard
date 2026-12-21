@@ -21,6 +21,10 @@ object TesseraUpdateManager {
 
     private const val PREFS_NAME = "tessera_keyboard_update_prefs"
     private const val KEY_LAST_CHECK = "last_check_timestamp"
+    private const val KEY_CACHED_VERSION = "cached_remote_version"
+    private const val KEY_CACHED_NOTES = "cached_release_notes"
+    private const val KEY_CACHED_DOWNLOAD_URL = "cached_download_url"
+    private const val KEY_CACHED_RELEASE_URL = "cached_release_url"
     private const val CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L
 
     suspend fun checkForUpdates(
@@ -34,15 +38,32 @@ object TesseraUpdateManager {
             val lastCheck = prefs.getLong(KEY_LAST_CHECK, 0L)
             val now = System.currentTimeMillis()
 
-            if (!forceCheck && (now - lastCheck < CHECK_INTERVAL_MS)) {
-                return@withContext null
-            }
-
             val currentVersion = try {
                 val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
                 pInfo.versionName ?: ""
             } catch (e: Exception) {
                 ""
+            }
+
+            if (!forceCheck && (now - lastCheck < CHECK_INTERVAL_MS)) {
+                val cachedVersion = prefs.getString(KEY_CACHED_VERSION, "") ?: ""
+                if (cachedVersion.isNotBlank() && isNewerVersion(cachedVersion, currentVersion)) {
+                    return@withContext AppUpdateInfo(
+                        hasUpdate = true,
+                        remoteVersion = cachedVersion,
+                        releaseNotes = prefs.getString(KEY_CACHED_NOTES, "Nova versão disponível do Tessera Keyboard.")
+                            ?: "Nova versão disponível do Tessera Keyboard.",
+                        downloadUrl = prefs.getString(
+                            KEY_CACHED_DOWNLOAD_URL,
+                            "https://github.com/$repoOwner/$repoName/raw/main/apks/app-release.apk"
+                        ) ?: "https://github.com/$repoOwner/$repoName/raw/main/apks/app-release.apk",
+                        releaseUrl = prefs.getString(
+                            KEY_CACHED_RELEASE_URL,
+                            "https://github.com/$repoOwner/$repoName/releases/latest"
+                        ) ?: "https://github.com/$repoOwner/$repoName/releases/latest"
+                    )
+                }
+                return@withContext null
             }
 
             val url = URL("https://api.github.com/repos/$repoOwner/$repoName/releases/latest")
@@ -85,9 +106,23 @@ object TesseraUpdateManager {
                 downloadUrl = "https://github.com/$repoOwner/$repoName/raw/main/apks/app-release.apk"
             }
 
-            prefs.edit().putLong(KEY_LAST_CHECK, now).apply()
-
             val hasUpdate = isNewerVersion(remoteVersion, currentVersion)
+            prefs.edit().apply {
+                putLong(KEY_LAST_CHECK, now)
+                if (hasUpdate) {
+                    putString(KEY_CACHED_VERSION, remoteVersion)
+                    putString(KEY_CACHED_NOTES, releaseNotes)
+                    putString(KEY_CACHED_DOWNLOAD_URL, downloadUrl)
+                    putString(KEY_CACHED_RELEASE_URL, releaseUrl)
+                } else {
+                    remove(KEY_CACHED_VERSION)
+                    remove(KEY_CACHED_NOTES)
+                    remove(KEY_CACHED_DOWNLOAD_URL)
+                    remove(KEY_CACHED_RELEASE_URL)
+                }
+                apply()
+            }
+
             AppUpdateInfo(
                 hasUpdate = hasUpdate,
                 remoteVersion = remoteVersion,

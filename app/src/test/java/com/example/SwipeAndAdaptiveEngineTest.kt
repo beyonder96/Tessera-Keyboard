@@ -322,4 +322,82 @@ class SwipeAndAdaptiveEngineTest {
         assertEquals(1, com.example.engine.SpatialHitboxResolver.resolveCandidateIndex(104f, 50f, letterPair, validNextCharsMask = 0, isAdaptiveEnabled = true))
         assertEquals(0, com.example.engine.SpatialHitboxResolver.resolveCandidateIndex(104f, 50f, letterPair, validNextCharsMask = 1, isAdaptiveEnabled = true))
     }
+
+    @Test
+    fun testEnterKeyActionResolverAutoSendAndNewline() {
+        val textSingle = android.view.inputmethod.EditorInfo.TYPE_CLASS_TEXT
+        val textMulti = android.view.inputmethod.EditorInfo.TYPE_CLASS_TEXT or
+            android.view.inputmethod.EditorInfo.TYPE_TEXT_FLAG_MULTI_LINE
+
+        // 1. Auto mode: single-line Search -> tap executes Search, hold inserts newline
+        val singleSearch = com.example.engine.EnterKeyActionResolver.resolve(
+            inputType = textSingle,
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH,
+            actionId = 0,
+            mode = com.example.engine.EnterBehaviorMode.AUTO
+        )
+        assertFalse(singleSearch.tapIsNewline)
+        assertTrue(singleSearch.longPressIsNewline)
+
+        // 2. Auto mode: multiline notes / email body (IME_ACTION_NONE) -> tap inserts newline
+        val multiNotes = com.example.engine.EnterKeyActionResolver.resolve(
+            inputType = textMulti,
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_NONE,
+            actionId = 0,
+            mode = com.example.engine.EnterBehaviorMode.AUTO
+        )
+        assertTrue(multiNotes.tapIsNewline)
+        assertFalse(multiNotes.longPressIsNewline)
+
+        // 3. Auto mode: multiline chat with IME_ACTION_SEND -> tap sends, hold inserts newline
+        val multiChatSend = com.example.engine.EnterKeyActionResolver.resolve(
+            inputType = textMulti,
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEND,
+            actionId = 0,
+            mode = com.example.engine.EnterBehaviorMode.AUTO
+        )
+        assertFalse(multiChatSend.tapIsNewline)
+        assertTrue(multiChatSend.longPressIsNewline)
+
+        // 4. Auto mode: chat with IME_FLAG_NO_ENTER_ACTION + IME_ACTION_SEND -> tap inserts newline, hold sends
+        val noEnterWithSend = com.example.engine.EnterKeyActionResolver.resolve(
+            inputType = textMulti,
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEND or
+                android.view.inputmethod.EditorInfo.IME_FLAG_NO_ENTER_ACTION,
+            actionId = 0,
+            mode = com.example.engine.EnterBehaviorMode.AUTO
+        )
+        assertTrue(noEnterWithSend.tapIsNewline)
+        assertFalse(noEnterWithSend.longPressIsNewline)
+
+        // 5. SEND_FIRST mode: multiline notes without explicit action still prefers action on tap
+        val sendFirstNotes = com.example.engine.EnterKeyActionResolver.resolve(
+            inputType = textMulti,
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_NONE,
+            actionId = 0,
+            mode = com.example.engine.EnterBehaviorMode.SEND_FIRST
+        )
+        assertFalse(sendFirstNotes.tapIsNewline)
+        assertTrue(sendFirstNotes.longPressIsNewline)
+
+        // 6. NEWLINE_FIRST mode: even with IME_ACTION_SEND, tap inserts newline and hold sends
+        val newlineFirstChat = com.example.engine.EnterKeyActionResolver.resolve(
+            inputType = textMulti,
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEND,
+            actionId = 0,
+            mode = com.example.engine.EnterBehaviorMode.NEWLINE_FIRST
+        )
+        assertTrue(newlineFirstChat.tapIsNewline)
+        assertFalse(newlineFirstChat.longPressIsNewline)
+
+        // 7. Legacy pref migration
+        assertEquals(
+            com.example.engine.EnterBehaviorMode.AUTO,
+            com.example.engine.EnterBehaviorMode.fromPref(null, legacyEnterNewline = false)
+        )
+        assertEquals(
+            com.example.engine.EnterBehaviorMode.NEWLINE_FIRST,
+            com.example.engine.EnterBehaviorMode.fromPref(null, legacyEnterNewline = true)
+        )
+    }
 }

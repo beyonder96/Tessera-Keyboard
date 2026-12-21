@@ -1279,13 +1279,15 @@ class TesseraKeyPlaneView @JvmOverloads constructor(
                             else -> enterDrawable
                         }
                     }
-                    val tint = if (!preferEnterNewline && enterActionType != EditorInfo.IME_ACTION_NONE) {
+                    val hasExplicitAction = enterActionType != EditorInfo.IME_ACTION_NONE &&
+                        enterActionType != EditorInfo.IME_ACTION_UNSPECIFIED
+                    val tint = if (!preferEnterNewline && hasExplicitAction) {
                         palette.calloutAccentColor
                     } else {
                         palette.textColor
                     }
                     drawCenteredVector(canvas, d, cx, cy, 21f * density, tint)
-                    if (preferEnterNewline && enterActionType != EditorInfo.IME_ACTION_NONE) {
+                    if (preferEnterNewline && hasExplicitAction) {
                         canvas.drawCircle(drawRight - 7f * density, drawTop + 7f * density, 2.3f * density, capsIndicatorPaint)
                     }
                 }

@@ -247,8 +247,8 @@ fun TabTypingContent(
     onAdaptiveHitboxesChange: (Boolean) -> Unit = {},
     ghostTyping: Boolean = false,
     onGhostTypingChange: (Boolean) -> Unit = {},
-    enterNewline: Boolean = false,
-    onEnterNewlineChange: (Boolean) -> Unit = {},
+    enterMode: String = "auto",
+    onEnterModeChange: (String) -> Unit = {},
     showPeriodKey: Boolean = true,
     onShowPeriodKeyChange: (Boolean) -> Unit = {},
     adaptiveAiEvolution: Boolean = true,
@@ -596,13 +596,49 @@ fun TabTypingContent(
                 )
                 TesseraItemDivider(withIconOffset = true)
 
-                TesseraSwitchRow(
-                    icon = Icons.Outlined.KeyboardReturn,
-                    title = "Botão Enter Pula Linha",
-                    subtitle = "Padrão: toque envia e segurar pula linha. Ativado: toque pula linha e segurar envia",
-                    checked = enterNewline,
-                    onCheckedChange = onEnterNewlineChange
-                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.KeyboardReturn,
+                            contentDescription = null,
+                            tint = LuminaTokens.LuminaCyan,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Comportamento do Botão Enter",
+                                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                                color = LuminaTokens.TextPureLight
+                            )
+                            Text(
+                                text = when (enterMode) {
+                                    "send_first" -> "Toque envia / executa ação; segurar pula linha"
+                                    "newline_first" -> "Toque pula linha; segurar envia / executa ação"
+                                    else -> "Automático: pula linha em textos/notas e envia em chats/buscas (segurar faz o inverso)"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = LuminaTokens.TextMutedSecondary
+                            )
+                        }
+                    }
+                    TesseraSegmentedControl(
+                        options = listOf(
+                            "auto" to "Automático",
+                            "send_first" to "Enviar",
+                            "newline_first" to "Pular linha"
+                        ),
+                        selectedValue = enterMode,
+                        onValueSelected = onEnterModeChange
+                    )
+                }
                 TesseraItemDivider(withIconOffset = true)
 
                 TesseraSwitchRow(

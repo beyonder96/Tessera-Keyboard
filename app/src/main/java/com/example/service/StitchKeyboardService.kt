@@ -218,7 +218,7 @@ class StitchKeyboardService : InputMethodService() {
     private var prefUndoDelete = true
     private var prefAdaptiveHitboxes = true
     private var prefGhostTyping = false
-    private var prefEnterNewline = false
+    private var prefEnterMode = com.example.engine.EnterBehaviorMode.AUTO
     private var prefAdaptiveAiEvolution = true
     private var prefShowPeriodKey = true
 
@@ -353,8 +353,7 @@ class StitchKeyboardService : InputMethodService() {
     }
 
     private fun isEnterNewlineEffective(info: EditorInfo?): Boolean {
-        val noEnterAction = info != null && (info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0
-        return prefEnterNewline || noEnterAction
+        return com.example.engine.EnterKeyActionResolver.resolve(info, prefEnterMode).tapIsNewline
     }
 
     private fun syncGhostPlaneFlag() {
@@ -401,7 +400,10 @@ class StitchKeyboardService : InputMethodService() {
         prefUndoDelete = sp.getBoolean("PREF_UNDO_DELETE", true)
         prefAdaptiveHitboxes = sp.getBoolean("PREF_ADAPTIVE_HITBOXES", true)
         prefGhostTyping = sp.getBoolean("PREF_GHOST_TYPING", false)
-        prefEnterNewline = sp.getBoolean("PREF_ENTER_NEWLINE", false)
+        prefEnterMode = com.example.engine.EnterBehaviorMode.fromPref(
+            sp.getString("PREF_ENTER_MODE", null),
+            sp.getBoolean("PREF_ENTER_NEWLINE", false)
+        )
         prefAdaptiveAiEvolution = sp.getBoolean("PREF_ADAPTIVE_AI_EVOLUTION", true)
         prefShowPeriodKey = sp.getBoolean("PREF_SHOW_PERIOD_KEY", true)
         prefAiParticipative = sp.getBoolean("PREF_AI_PARTICIPATIVE", true)
@@ -4350,7 +4352,8 @@ class StitchKeyboardService : InputMethodService() {
         if (ic == null) return
 
         val editorInfo = currentInputEditorInfo
-        if (isEnterNewlineEffective(editorInfo)) {
+        val resolution = com.example.engine.EnterKeyActionResolver.resolve(editorInfo, prefEnterMode)
+        if (resolution.tapIsNewline) {
             commitNewline(ic, editorInfo)
             return
         }
@@ -4376,10 +4379,11 @@ class StitchKeyboardService : InputMethodService() {
         composingBuffer.setLength(0)
         clearPredictionsUi()
         val editorInfo = currentInputEditorInfo
-        if (isEnterNewlineEffective(editorInfo)) {
-            performEditorEnterAction(ic, editorInfo)
-        } else {
+        val resolution = com.example.engine.EnterKeyActionResolver.resolve(editorInfo, prefEnterMode)
+        if (resolution.longPressIsNewline) {
             commitNewline(ic, editorInfo)
+        } else {
+            performEditorEnterAction(ic, editorInfo)
         }
     }
 

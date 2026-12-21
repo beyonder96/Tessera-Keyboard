@@ -246,7 +246,16 @@ fun TesseraDashboardContainer(
     var swipeDownHide by remember { mutableStateOf(try { prefs.getBoolean("PREF_SWIPE_DOWN_HIDE", true) } catch (_: Exception) { true }) }
     var undoDelete by remember { mutableStateOf(try { prefs.getBoolean("PREF_UNDO_DELETE", true) } catch (_: Exception) { true }) }
     var ghostTyping by remember { mutableStateOf(try { prefs.getBoolean("PREF_GHOST_TYPING", false) } catch (_: Exception) { false }) }
-    var enterNewline by remember { mutableStateOf(try { prefs.getBoolean("PREF_ENTER_NEWLINE", false) } catch (_: Exception) { false }) }
+    var enterMode by remember {
+        mutableStateOf(
+            try {
+                com.example.engine.EnterBehaviorMode.fromPref(
+                    prefs.getString("PREF_ENTER_MODE", null),
+                    prefs.getBoolean("PREF_ENTER_NEWLINE", false)
+                ).prefValue
+            } catch (_: Exception) { "auto" }
+        )
+    }
     var showPeriodKey by remember { mutableStateOf(try { prefs.getBoolean("PREF_SHOW_PERIOD_KEY", true) } catch (_: Exception) { true }) }
     var adaptiveAiEvolution by remember { mutableStateOf(try { prefs.getBoolean("PREF_ADAPTIVE_AI_EVOLUTION", true) } catch (_: Exception) { true }) }
     var adaptiveStatsSummary by remember {
@@ -422,10 +431,13 @@ fun TesseraDashboardContainer(
                     ghostTyping = it
                     prefs.edit().putBoolean("PREF_GHOST_TYPING", it).apply()
                 },
-                enterNewline = enterNewline,
-                onEnterNewlineChange = {
-                    enterNewline = it
-                    prefs.edit().putBoolean("PREF_ENTER_NEWLINE", it).apply()
+                enterMode = enterMode,
+                onEnterModeChange = {
+                    enterMode = it
+                    prefs.edit()
+                        .putString("PREF_ENTER_MODE", it)
+                        .putBoolean("PREF_ENTER_NEWLINE", it == "newline_first")
+                        .apply()
                 },
                 showPeriodKey = showPeriodKey,
                 onShowPeriodKeyChange = {
@@ -616,8 +628,8 @@ fun TesseraDashboardContent(
     onAdaptiveHitboxesChange: (Boolean) -> Unit = {},
     ghostTyping: Boolean = false,
     onGhostTypingChange: (Boolean) -> Unit = {},
-    enterNewline: Boolean = false,
-    onEnterNewlineChange: (Boolean) -> Unit = {},
+    enterMode: String = "auto",
+    onEnterModeChange: (String) -> Unit = {},
     showPeriodKey: Boolean = true,
     onShowPeriodKeyChange: (Boolean) -> Unit = {},
     adaptiveAiEvolution: Boolean = true,
@@ -753,8 +765,8 @@ fun TesseraDashboardContent(
                     onAdaptiveHitboxesChange = onAdaptiveHitboxesChange,
                     ghostTyping = ghostTyping,
                     onGhostTypingChange = onGhostTypingChange,
-                    enterNewline = enterNewline,
-                    onEnterNewlineChange = onEnterNewlineChange,
+                    enterMode = enterMode,
+                    onEnterModeChange = onEnterModeChange,
                     showPeriodKey = showPeriodKey,
                     onShowPeriodKeyChange = onShowPeriodKeyChange,
                     adaptiveAiEvolution = adaptiveAiEvolution,
